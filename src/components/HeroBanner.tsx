@@ -11,12 +11,12 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ onShopPromo }) => {
   const current = HERO_PROMOS[activeIndex];
 
   return (
-    <section aria-label="Featured Tech Deals" className="flex flex-col items-center gap-2.5">
+    <section aria-label="أبرز العروض التقنية" className="flex flex-col items-center gap-2.5">
       <article className="w-full rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#003EA8] text-white p-4 sm:p-7 lg:p-8 shadow-md grid grid-cols-12 items-center gap-3 sm:gap-4 overflow-hidden">
-        <div className="col-span-8 flex flex-col items-start gap-2.5 sm:gap-4">
+        <div className="col-span-8 flex flex-col items-start text-start gap-2.5 sm:gap-4">
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] sm:text-xs font-mono font-medium text-[#FACC15] tracking-tight sm:tracking-wide whitespace-nowrap">
-              {current.badge} · Limited Time Deals
+              {current.badge} · عروض لفترة محدودة
             </span>
             <h1 className="font-display text-xl sm:text-3xl lg:text-4xl text-white leading-tight text-balance max-w-xl">
               {current.headline}
@@ -44,7 +44,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ onShopPromo }) => {
           <div className="w-24 h-24 sm:w-40 sm:h-40 lg:w-48 lg:h-48 rounded-xl overflow-hidden shadow-lg bg-slate-900/40 shrink-0">
             <img
               src={HERO_IMAGE}
-              alt="Wireless headphones, flagship smartphone, and smartwatch showcase"
+              alt="عرض أحدث السماعات اللاسلكية والهواتف الذكية والساعات"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
@@ -53,7 +53,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ onShopPromo }) => {
       </article>
 
       {/* Carousel Indicator Dots */}
-      <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Promotions">
+      <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="العروض الترويجية">
         {HERO_PROMOS.map((promo, index) => {
           const selected = index === activeIndex;
           return (
@@ -62,7 +62,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ onShopPromo }) => {
               type="button"
               role="tab"
               aria-selected={selected}
-              aria-label={`View promotion: ${promo.headline}`}
+              aria-label={`عرض الترويج: ${promo.headline}`}
               onClick={() => setActiveIndex(index)}
               className={`h-1.5 rounded-full transition-all cursor-pointer ${
                 selected

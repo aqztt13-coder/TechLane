@@ -1,8 +1,10 @@
 {
   "id": "/",
-  "name": "TechLane Electronics",
-  "short_name": "TechLane",
-  "description": "Premium Electronics, Smartphones, Laptops, Audio & Smart Gadgets Storefront.",
+  "name": "تيك لين - متجر الإلكترونيات",
+  "short_name": "تيك لين",
+  "description": "متجر تيك لين للإلكترونيات والأجهزة الذكية والهواتف واللابتوبات بالدينار العراقي.",
+  "lang": "ar",
+  "dir": "rtl",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Product } from '../types/store';
-import { formatCurrency } from '../utils/storeLogic';
+import { formatIQD } from '../utils/storeLogic';
 import { ProductVisual } from './ProductVisual';
 
 interface ProductDetailModalProps {
@@ -34,8 +34,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   useEffect(() => {
     if (product) {
-      setSelectedColor(product.colors[0]?.name ?? 'Standard');
-      setSelectedCapacity(product.capacities[0] ?? 'Standard');
+      setSelectedColor(product.colors[0]?.name ?? 'قياسي');
+      setSelectedCapacity(product.capacities[0] ?? 'قياسي');
     }
   }, [product]);
 
@@ -46,19 +46,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`${product.name} details`}
+      aria-label={`تفاصيل ${product.name}`}
     >
-      <div className="w-full max-w-2xl bg-[#F8FAFC] dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+      <div className="w-full max-w-2xl bg-[#F8FAFC] dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[85dvh] overflow-y-auto overscroll-contain flex flex-col">
         {/* Top Studio Gallery */}
         <div className="relative w-full bg-[#EFF1F4] dark:bg-slate-800 h-64 sm:h-72 shrink-0 flex items-center justify-center">
           <div className="absolute top-4 left-4 right-4 z-10 flex items-center justify-between">
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close product details"
+              aria-label="إغلاق تفاصيل المنتج"
               className="w-10 h-10 rounded-full bg-white dark:bg-slate-900 text-[#191C1E] dark:text-white shadow-sm flex items-center justify-center hover:bg-[#F8FAFC] dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              <ChevronLeft className="w-5 h-5 sm:hidden" aria-hidden="true" />
+              <ChevronLeft className="w-5 h-5 sm:hidden rtl:rotate-180" aria-hidden="true" />
               <X className="w-5 h-5 hidden sm:block" aria-hidden="true" />
             </button>
 
@@ -67,8 +67,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               onClick={() => onToggleFavorite(product.id)}
               aria-label={
                 isFavorite
-                  ? `Remove ${product.name} from favorites`
-                  : `Save ${product.name} to favorites`
+                  ? `إزالة ${product.name} من المفضلة`
+                  : `إضافة ${product.name} إلى المفضلة`
               }
               aria-pressed={isFavorite}
               className={`w-10 h-10 rounded-full bg-white dark:bg-slate-900 shadow-sm flex items-center justify-center transition-transform active:scale-90 cursor-pointer ${
@@ -94,7 +94,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         </div>
 
         {/* Scrollable Details Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 flex flex-col gap-5">
           {/* Header & Stock */}
           <section className="flex flex-col gap-2">
             <div className="flex items-start justify-between gap-3">
@@ -113,7 +113,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     : 'bg-[#DBE1FF] dark:bg-blue-950 text-[#00174B] dark:text-blue-200'
                 }`}
               >
-                {product.stock === 0 ? 'Out of Stock' : `${product.stock} Stocks Left`}
+                {product.stock === 0 ? 'نفذت الكمية' : `متبقي ${product.stock} قطع`}
               </span>
             </div>
 
@@ -123,13 +123,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <span>{product.rating.toFixed(1)}</span>
               </div>
               <span className="text-[#5B5F61] dark:text-slate-400">
-                ({product.reviewCount.toLocaleString()} Reviews)
+                ({product.reviewCount.toLocaleString('en-US')} تقييم)
               </span>
               {product.originalPrice && (
                 <>
                   <span aria-hidden="true" className="text-[#C4C7CA]">·</span>
-                  <span className="line-through text-[#5B5F61] dark:text-slate-400">
-                    {formatCurrency(product.originalPrice)}
+                  <span className="line-through text-[#5B5F61] dark:text-slate-400 whitespace-nowrap">
+                    {formatIQD(product.originalPrice)}
                   </span>
                 </>
               )}
@@ -141,16 +141,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </section>
 
           {/* Technical Specs Grid */}
-          <section aria-label="Technical specifications" className="flex flex-col gap-2">
+          <section aria-label="المواصفات التقنية" className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-              Technical Specifications
+              المواصفات التقنية
             </h3>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="bg-white dark:bg-slate-800/80 border border-[#E0E3E6] dark:border-slate-700 rounded-xl p-3 flex items-start gap-2.5">
                 <Cpu className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
                   <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
-                    Architecture
+                    المعالج / المشغل
                   </span>
                   <span className="block text-xs font-mono font-medium text-[#191C1E] dark:text-slate-100 truncate">
                     {product.specs.processorOrDriver}
@@ -162,7 +162,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <BatteryCharging className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
                   <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
-                    RAM / Endurance
+                    الذاكرة / البطارية
                   </span>
                   <span className="block text-xs font-mono font-medium text-[#191C1E] dark:text-slate-100 truncate">
                     {product.specs.memoryOrBattery}
@@ -174,7 +174,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <HardDrive className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
                   <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
-                    Storage / I/O
+                    التخزين / المنافذ
                   </span>
                   <span className="block text-xs font-mono font-medium text-[#191C1E] dark:text-slate-100 truncate">
                     {product.specs.storageOrOutput}
@@ -186,7 +186,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <ShieldCheck className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
                   <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
-                    Coverage
+                    الضمان
                   </span>
                   <span className="block text-xs font-mono font-medium text-[#191C1E] dark:text-slate-100 truncate">
                     {product.specs.warranty}
@@ -200,7 +200,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-[#191C1E] dark:text-white">
-                Colorway
+                الألوان المتوفرة
               </span>
               <span className="text-xs font-medium text-[#5B5F61] dark:text-slate-400">
                 {selectedColor}
@@ -231,7 +231,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           {/* Storage / Edition Pills */}
           <section className="flex flex-col gap-2">
             <span className="text-sm font-semibold text-[#191C1E] dark:text-white">
-              Storage / Configuration
+              السعة / الإصدار
             </span>
             <div className="flex flex-wrap gap-2">
               {product.capacities.map((cap) => {
@@ -258,7 +258,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           {/* Customer Highlight */}
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-              Customer Highlight
+              أبرز تقييمات العملاء
             </h3>
             <article className="bg-white dark:bg-slate-800/70 rounded-xl p-4 border border-[#E0E3E6] dark:border-slate-700 flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -292,10 +292,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         <div className="bg-white dark:bg-slate-900 border-t border-[#E0E3E6] dark:border-slate-800 px-5 py-3.5 flex items-center justify-between gap-4 shrink-0">
           <div className="flex flex-col">
             <span className="text-xs text-[#5B5F61] dark:text-slate-400">
-              Total Price
+              السعر الإجمالي
             </span>
-            <span className="font-display text-xl text-[#191C1E] dark:text-white tabular-nums">
-              {formatCurrency(product.price)}
+            <span className="font-display text-xl text-[#191C1E] dark:text-white tabular-nums whitespace-nowrap">
+              {formatIQD(product.price)}
             </span>
           </div>
 
@@ -306,7 +306,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             className="flex-1 max-w-xs inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#2563EB] text-white text-sm font-bold shadow-md hover:bg-[#1D4ED8] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-            <span>{product.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}</span>
+            <span>{product.stock <= 0 ? 'نفذت الكمية' : 'أضف للسلة'}</span>
           </button>
         </div>
       </div>

@@ -22,13 +22,19 @@
   --color-outline: #C4C7CA;
   --color-outline-variant: #E0E3E6;
 
-  --font-display: "Alatsi", sans-serif;
-  --font-headline: "Alatsi", sans-serif;
-  --font-body: "Instrument Sans", sans-serif;
+  --font-display: "Cairo", "Tajawal", sans-serif;
+  --font-headline: "Cairo", "Tajawal", sans-serif;
+  --font-body: "Cairo", "Tajawal", sans-serif;
   --font-mono: "Red Hat Mono", monospace;
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
   html {
     font-family: var(--font-body);
     scroll-behavior: smooth;
@@ -37,7 +43,8 @@
   button,
   a,
   select,
-  input {
+  input,
+  textarea {
     outline-color: #2563EB;
   }
 }

@@ -1,8 +1,14 @@
 import type { CartItem, FilterState, Product, PromoCode } from '../types/store';
+import {
+  sanitizeImageUrl,
+  sanitizePromoCodeInput,
+  sanitizeSearchQuery,
+  sanitizeText,
+} from './security';
 
 export const DEFAULT_FILTERS: FilterState = {
   searchQuery: '',
-  category: 'All Tech',
+  category: 'الكل',
   minRating: 0,
   priceRange: 'all',
   brands: [],
@@ -14,28 +20,30 @@ export const DEFAULT_FILTERS: FilterState = {
 export const DEFAULT_PROMO_CODES: PromoCode[] = [
   {
     code: 'TECH30',
-    label: '30% OFF Smart Gadgets',
+    label: 'خصم 30% على أحدث الإلكترونيات',
     discountRate: 0.3,
     active: true,
-    createdAt: 'Dec 01, 2026',
+    createdAt: '01 كانون الأول 2026',
   },
   {
     code: 'WELCOME10',
-    label: '10% OFF First Order',
+    label: 'خصم 10% على طلبك الأول',
     discountRate: 0.1,
     active: true,
-    createdAt: 'Dec 01, 2026',
+    createdAt: '01 كانون الأول 2026',
   },
 ];
 
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
+/**
+ * Formats an Iraqi Dinar amount using clear Western digits with comma separators
+ * and no unnecessary decimal places (e.g., "1,250,000 د.ع").
+ */
+export function formatIQD(amount: number): string {
+  const safeAmount = Number.isFinite(amount) ? Math.round(amount) : 0;
+  return `${safeAmount.toLocaleString('en-US')} د.ع`;
 }
+
+export const formatCurrency = formatIQD;
 
 export function buildCartItemKey(
   productId: string,
@@ -45,6 +53,69 @@ export function buildCartItemKey(
   return `${productId}__${color}__${capacity}`;
 }
 
+/**
+ * Reconciles untrusted / persisted cart items strictly against the canonical
+ * product catalog: overrides tampered prices/names, clamps quantities between
+ * 1 and available stock, drops missing or out-of-stock products, and validates variants.
+ */
+export function reconcileCartWithCatalog(
+  items: CartItem[],
+  products: Product[]
+): CartItem[] {
+  if (!Array.isArray(items) || !Array.isArray(products)) return [];
+
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const merged = new Map<string, CartItem>();
+
+  for (const rawItem of items) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const product = productMap.get(rawItem.productId);
+    if (!product || !Number.isFinite(product.stock) || product.stock <= 0) {
+      continue;
+    }
+
+    const rawQty = Number(rawItem.quantity);
+    if (!Number.isFinite(rawQty) || rawQty <= 0) continue;
+
+    const requestedColor = sanitizeText(rawItem.selectedColor ?? '', 60);
+    const matchedColor =
+      product.colors.find((c) => c.name === requestedColor)?.name ??
+      product.colors[0]?.name ??
+      'قياسي';
+
+    const requestedCapacity = sanitizeText(rawItem.selectedCapacity ?? '', 60);
+    const matchedCapacity =
+      product.capacities.find((cap) => cap === requestedCapacity) ??
+      product.capacities[0] ??
+      'قياسي';
+
+    const canonicalKey = buildCartItemKey(
+      product.id,
+      matchedColor,
+      matchedCapacity
+    );
+
+    const existing = merged.get(canonicalKey);
+    const combinedQty = (existing?.quantity ?? 0) + Math.round(rawQty);
+    const clampedQty = Math.min(product.stock, Math.max(1, combinedQty));
+
+    merged.set(canonicalKey, {
+      key: canonicalKey,
+      productId: product.id,
+      name: sanitizeText(product.name, 120),
+      brand: sanitizeText(product.brand, 60),
+      unitPrice: Math.max(1, Math.round(product.price)),
+      quantity: clampedQty,
+      selectedColor: matchedColor,
+      selectedCapacity: matchedCapacity,
+      image: sanitizeImageUrl(product.image),
+      svgType: product.svgType,
+    });
+  }
+
+  return Array.from(merged.values());
+}
+
 export function addOrIncrementCartItem(
   items: CartItem[],
   product: Product,
@@ -52,28 +123,45 @@ export function addOrIncrementCartItem(
   selectedCapacity: string,
   quantity = 1
 ): CartItem[] {
-  if (product.stock <= 0) return items;
-  const key = buildCartItemKey(product.id, selectedColor, selectedCapacity);
+  if (!Number.isFinite(product.stock) || product.stock <= 0) return items;
+
+  const safeColor =
+    product.colors.find((c) => c.name === sanitizeText(selectedColor, 60))?.name ??
+    product.colors[0]?.name ??
+    'قياسي';
+  const safeCapacity =
+    product.capacities.find((cap) => cap === sanitizeText(selectedCapacity, 60)) ??
+    product.capacities[0] ??
+    'قياسي';
+
+  const safeDelta = Number.isFinite(quantity) ? Math.max(1, Math.round(quantity)) : 1;
+  const key = buildCartItemKey(product.id, safeColor, safeCapacity);
   const existing = items.find((item) => item.key === key);
+
   if (existing) {
     return items.map((item) =>
       item.key === key
-        ? { ...item, quantity: Math.min(product.stock, item.quantity + quantity) }
+        ? {
+            ...item,
+            unitPrice: Math.max(1, Math.round(product.price)),
+            quantity: Math.min(product.stock, Math.max(1, item.quantity + safeDelta)),
+          }
         : item
     );
   }
+
   return [
     ...items,
     {
       key,
       productId: product.id,
-      name: product.name,
-      brand: product.brand,
-      unitPrice: product.price,
-      quantity: Math.min(product.stock, Math.max(1, quantity)),
-      selectedColor,
-      selectedCapacity,
-      image: product.image,
+      name: sanitizeText(product.name, 120),
+      brand: sanitizeText(product.brand, 60),
+      unitPrice: Math.max(1, Math.round(product.price)),
+      quantity: Math.min(product.stock, safeDelta),
+      selectedColor: safeColor,
+      selectedCapacity: safeCapacity,
+      image: sanitizeImageUrl(product.image),
       svgType: product.svgType,
     },
   ];
@@ -82,12 +170,20 @@ export function addOrIncrementCartItem(
 export function updateCartItemQuantity(
   items: CartItem[],
   key: string,
-  delta: number
+  delta: number,
+  maxStock?: number
 ): CartItem[] {
+  const safeDelta = Number.isFinite(delta) ? Math.round(delta) : 0;
   return items
-    .map((item) =>
-      item.key === key ? { ...item, quantity: item.quantity + delta } : item
-    )
+    .map((item) => {
+      if (item.key !== key) return item;
+      const nextQty = item.quantity + safeDelta;
+      const capped =
+        maxStock !== undefined && Number.isFinite(maxStock)
+          ? Math.min(Math.max(0, Math.round(maxStock)), nextQty)
+          : nextQty;
+      return { ...item, quantity: capped };
+    })
     .filter((item) => item.quantity > 0);
 }
 
@@ -102,26 +198,56 @@ export interface CartTotals {
 export function calculateCartTotals(
   items: CartItem[],
   promoCode: string | null,
-  promoCodes: PromoCode[] = DEFAULT_PROMO_CODES
+  promoCodes: PromoCode[] = DEFAULT_PROMO_CODES,
+  catalogProducts?: Product[]
 ): CartTotals {
-  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
-  const subtotal = items.reduce(
-    (sum, item) => sum + item.unitPrice * item.quantity,
+  const verifiedItems = catalogProducts
+    ? reconcileCartWithCatalog(items, catalogProducts)
+    : items.filter(
+        (item) =>
+          item &&
+          Number.isFinite(item.unitPrice) &&
+          item.unitPrice > 0 &&
+          Number.isFinite(item.quantity) &&
+          item.quantity >= 1
+      );
+
+  const itemCount = verifiedItems.reduce(
+    (sum, item) => sum + Math.max(1, Math.round(item.quantity)),
     0
   );
-  const normalizedCode = promoCode ? promoCode.trim().toUpperCase() : '';
+  const subtotal = verifiedItems.reduce(
+    (sum, item) =>
+      sum + Math.max(1, Math.round(item.unitPrice)) * Math.max(1, Math.round(item.quantity)),
+    0
+  );
+
+  const normalizedCode = promoCode ? sanitizePromoCodeInput(promoCode) : '';
   const promo = normalizedCode
-    ? promoCodes.find((p) => p.code.toUpperCase() === normalizedCode && p.active)
+    ? promoCodes.find(
+        (p) =>
+          sanitizePromoCodeInput(p.code) === normalizedCode &&
+          p.active &&
+          Number.isFinite(p.discountRate) &&
+          p.discountRate > 0 &&
+          p.discountRate <= 0.9
+      )
     : undefined;
-  const discount = promo ? Number((subtotal * promo.discountRate).toFixed(2)) : 0;
-  const total = Math.max(0, Number((subtotal - discount).toFixed(2)));
+
+  const discountRate = promo
+    ? Math.min(0.9, Math.max(0.01, promo.discountRate))
+    : 0;
+  const discount = promo ? Math.round(subtotal * discountRate) : 0;
+  const total = Math.max(0, Math.round(subtotal - discount));
 
   return {
     itemCount,
-    subtotal: Number(subtotal.toFixed(2)),
+    subtotal: Math.round(subtotal),
     discount,
     total,
-    appliedPromoLabel: promo ? `${normalizedCode} (${promo.label})` : null,
+    appliedPromoLabel: promo
+      ? `${normalizedCode} (${sanitizeText(promo.label, 80)})`
+      : null,
   };
 }
 
@@ -133,42 +259,51 @@ export function validatePromoCode(
   normalized: string;
   message: string;
 } {
-  const normalized = code.trim().toUpperCase();
+  const normalized = sanitizePromoCodeInput(code);
   if (!normalized) {
-    return { valid: false, normalized: '', message: 'Enter a promo code such as TECH30.' };
+    return {
+      valid: false,
+      normalized: '',
+      message: 'أدخل كود الخصم مثل TECH30.',
+    };
   }
-  const promo = promoCodes.find((p) => p.code.toUpperCase() === normalized);
+  const promo = promoCodes.find(
+    (p) => sanitizePromoCodeInput(p.code) === normalized
+  );
   if (!promo) {
     return {
       valid: false,
       normalized,
-      message: `Code "${normalized}" is invalid. Try an active promo code.`,
+      message: `كود "${normalized}" غير صالح. جرّب كود خصم فعالاً.`,
     };
   }
   if (!promo.active) {
     return {
       valid: false,
       normalized,
-      message: `Code "${normalized}" is currently inactive.`,
+      message: `كود "${normalized}" متوقف حالياً.`,
     };
   }
   return {
     valid: true,
     normalized,
-    message: `Applied ${normalized}: ${promo.label}!`,
+    message: `تم تطبيق ${normalized}: ${sanitizeText(promo.label, 80)}!`,
   };
 }
 
-export function matchesPriceRange(price: number, range: FilterState['priceRange']): boolean {
+export function matchesPriceRange(
+  price: number,
+  range: FilterState['priceRange']
+): boolean {
   switch (range) {
-    case 'under-150':
-      return price < 150;
-    case '150-500':
-      return price >= 150 && price <= 500;
-    case '500-1200':
-      return price > 500 && price <= 1200;
-    case '1200-plus':
-      return price > 1200;
+    case 'under-200k':
+      return price < 200_000;
+    case '200k-700k':
+      return price >= 200_000 && price <= 700_000;
+    case '700k-1500k':
+      return price > 700_000 && price <= 1_500_000;
+    case '1500k-plus':
+      return price > 1_500_000;
     case 'all':
     default:
       return true;
@@ -179,10 +314,10 @@ export function filterAndSortProducts(
   products: Product[],
   filters: FilterState
 ): Product[] {
-  const q = filters.searchQuery.trim().toLowerCase();
+  const q = sanitizeSearchQuery(filters.searchQuery).trim().toLowerCase();
 
   const filtered = products.filter((product) => {
-    if (filters.category !== 'All Tech' && product.category !== filters.category) {
+    if (filters.category !== 'الكل' && product.category !== filters.category) {
       return false;
     }
 

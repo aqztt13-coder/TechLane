@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BRANDS, CATEGORIES } from '../data/catalog';
-import { sanitizeImageUrl } from '../services/storeService';
+import { validateAdminImageUrl } from '../services/storeService';
 import type {
   NewProductInput,
   Order,
@@ -27,7 +27,13 @@ import type {
   ProductCategory,
   PromoCode,
 } from '../types/store';
-import { formatCurrency } from '../utils/storeLogic';
+import { scrollFocusedFieldIntoView } from '../utils/keyboard';
+import {
+  sanitizePromoCodeInput,
+  sanitizeText,
+  sanitizeTextLive,
+} from '../utils/security';
+import { formatIQD } from '../utils/storeLogic';
 import { ProductVisual } from './ProductVisual';
 
 type AdminTab = 'products' | 'promos' | 'orders' | 'settings';
@@ -63,26 +69,58 @@ interface AdminDashboardProps {
 }
 
 const PRODUCT_CATEGORIES = CATEGORIES.filter(
-  (c): c is ProductCategory => c !== 'All Tech'
+  (c): c is ProductCategory => c !== 'الكل'
 );
 
 const ORDER_STATUSES: OrderStatus[] = ['Processing', 'Shipped', 'Delivered'];
 
+const ORDER_STATUS_AR: Record<OrderStatus, string> = {
+  Processing: 'قيد التجهيز',
+  Shipped: 'تم الشحن',
+  Delivered: 'تم التوصيل',
+};
+
+const PAYMENT_LABEL_AR: Record<'Apple Pay' | 'Card', string> = {
+  'Apple Pay': 'Apple Pay',
+  Card: 'بطاقة دفع',
+};
+
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/svg+xml',
+]);
+
 async function readAndCompressImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Unable to read selected image file.'));
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة المختار.'));
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       if (!result) {
-        reject(new Error('Empty image data.'));
+        reject(new Error('ملف الصورة فارغ.'));
         return;
       }
-      // Keep SVG or compact images directly
-      if (file.type === 'image/svg+xml' || result.length <= 160_000) {
-        resolve(result);
+
+      if (file.type === 'image/svg+xml') {
+        const validatedSvg = validateAdminImageUrl(result);
+        if (!validatedSvg) {
+          reject(new Error('ملف SVG يحتوي على وسوم أو محتوى غير مسموح به.'));
+          return;
+        }
+        resolve(validatedSvg);
         return;
       }
+
+      if (ALLOWED_UPLOAD_MIMES.has(file.type) && result.length <= 160_000) {
+        const validated = validateAdminImageUrl(result);
+        if (validated) {
+          resolve(validated);
+          return;
+        }
+      }
+
       const img = new Image();
       img.onload = () => {
         const maxDim = 640;
@@ -94,13 +132,19 @@ async function readAndCompressImageFile(file: File): Promise<string> {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(result);
+          reject(new Error('تعذرت معالجة الصورة المرفوعة.'));
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        const validated = validateAdminImageUrl(compressed);
+        if (!validated) {
+          reject(new Error('فشلت الصورة المرفوعة في التحقق الأمني.'));
+          return;
+        }
+        resolve(validated);
       };
-      img.onerror = () => resolve(result);
+      img.onerror = () => reject(new Error('تنسيق الصورة غير مدعوم أو غير قابل للقراءة.'));
       img.src = result;
     };
     reader.readAsDataURL(file);
@@ -121,11 +165,11 @@ const AdminProductRow: React.FC<AdminProductRowProps> = ({
   onUpdateProduct,
   onDeleteProduct,
 }) => {
-  const [priceDraft, setPriceDraft] = useState(String(product.price));
+  const [priceDraft, setPriceDraft] = useState(String(Math.round(product.price)));
   const [stockDraft, setStockDraft] = useState(String(product.stock));
 
   useEffect(() => {
-    setPriceDraft(String(product.price));
+    setPriceDraft(String(Math.round(product.price)));
   }, [product.price]);
 
   useEffect(() => {
@@ -135,17 +179,17 @@ const AdminProductRow: React.FC<AdminProductRowProps> = ({
   const handlePriceChange = (val: string) => {
     setPriceDraft(val);
     const parsed = Number(val);
-    if (val.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
-      onUpdateProduct(product.id, { price: parsed });
+    if (val.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
+      onUpdateProduct(product.id, { price: Math.round(parsed) });
     }
   };
 
   const handlePriceBlur = () => {
     const parsed = Number(priceDraft);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setPriceDraft(String(product.price));
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setPriceDraft(String(Math.round(product.price)));
     } else {
-      setPriceDraft(String(Number(parsed.toFixed(2))));
+      setPriceDraft(String(Math.round(parsed)));
     }
   };
 
@@ -198,24 +242,24 @@ const AdminProductRow: React.FC<AdminProductRowProps> = ({
 
       <div className="flex items-center gap-2.5 shrink-0">
         <label className="flex flex-col gap-0.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5B5F61] dark:text-slate-400">
-            Price ($)
+          <span className="text-[10px] font-semibold text-[#5B5F61] dark:text-slate-400">
+            السعر (د.ع)
           </span>
           <input
             type="number"
-            min="0.01"
-            step="0.01"
+            min="1"
+            step="1"
             value={priceDraft}
             onChange={(e) => handlePriceChange(e.target.value)}
             onBlur={handlePriceBlur}
-            aria-label={`Price for ${product.name}`}
-            className="w-24 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs font-semibold text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+            aria-label={`سعر ${product.name} بالدينار العراقي`}
+            className="w-28 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs font-semibold text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
           />
         </label>
 
         <label className="flex flex-col gap-0.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5B5F61] dark:text-slate-400">
-            Stock
+          <span className="text-[10px] font-semibold text-[#5B5F61] dark:text-slate-400">
+            المخزون
           </span>
           <input
             type="number"
@@ -224,15 +268,15 @@ const AdminProductRow: React.FC<AdminProductRowProps> = ({
             value={stockDraft}
             onChange={(e) => handleStockChange(e.target.value)}
             onBlur={handleStockBlur}
-            aria-label={`Stock for ${product.name}`}
-            className="w-20 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs font-semibold text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+            aria-label={`مخزون ${product.name}`}
+            className="w-20 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs font-semibold text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
           />
         </label>
 
         <button
           type="button"
           onClick={() => onDeleteProduct(product.id)}
-          aria-label={`Delete ${product.name}`}
+          aria-label={`حذف ${product.name}`}
           className="mt-4 w-9 h-9 rounded-lg bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-[#DE3730] hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center transition-colors cursor-pointer"
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -290,8 +334,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [prodName, setProdName] = useState('');
   const [prodBrand, setProdBrand] = useState('Apple');
-  const [prodCategory, setProdCategory] = useState<ProductCategory>('Accessories');
-  const [prodPrice, setProdPrice] = useState('149');
+  const [prodCategory, setProdCategory] = useState<ProductCategory>('إكسسوارات');
+  const [prodPrice, setProdPrice] = useState('250000');
   const [prodStock, setProdStock] = useState('12');
   const [prodRating, setProdRating] = useState('4.8');
   const [prodImageUrl, setProdImageUrl] = useState('');
@@ -299,7 +343,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [prodDriver, setProdDriver] = useState('');
   const [prodBattery, setProdBattery] = useState('');
   const [prodStorage, setProdStorage] = useState('');
-  const [prodWarranty, setProdWarranty] = useState('1-Year TechLane Care');
+  const [prodWarranty, setProdWarranty] = useState('ضمان تيك لين لمدة سنة');
   const [prodError, setProdError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -332,7 +376,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setSetupConfirmInput('');
       setPromptOpen(false);
     } else {
-      setSetupError(res.error ?? 'Could not create Admin PIN.');
+      setSetupError(res.error ?? 'تعذر إنشاء رمز لوحة الإدارة.');
     }
   };
 
@@ -346,7 +390,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setPinInput('');
       setPromptOpen(false);
     } else {
-      setPinError('Incorrect Admin PIN. Please try again.');
+      setPinError('رمز لوحة الإدارة غير صحيح. يرجى المحاولة مجدداً.');
     }
   };
 
@@ -361,9 +405,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setCurrentPinInput('');
       setNewPinInput('');
       setConfirmNewPinInput('');
-      setChangePinSuccess('Admin PIN updated and securely hashed.');
+      setChangePinSuccess('تم تحديث رمز لوحة الإدارة وتشفيره بنجاح.');
     } else {
-      setChangePinError(res.error ?? 'Unable to update Admin PIN.');
+      setChangePinError(res.error ?? 'تعذر تحديث رمز لوحة الإدارة.');
     }
   };
 
@@ -371,64 +415,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setProdError('Please choose a valid image file (PNG, JPG, WebP, or SVG).');
+      setProdError('يرجى اختيار ملف صورة صالح (PNG أو JPG أو WebP أو SVG).');
       return;
     }
     try {
       const dataUrl = await readAndCompressImageFile(file);
       setProdUploadedImage(dataUrl);
       setProdError(null);
-    } catch {
-      setProdError('Could not read the selected image file.');
+    } catch (err) {
+      setProdError(
+        err instanceof Error
+          ? err.message
+          : 'تعذر التحقق من ملف الصورة المختار.'
+      );
     }
   };
 
   const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = prodName.trim();
+    const trimmedName = sanitizeText(prodName, 120);
     const parsedPrice = Number(prodPrice);
     const parsedStock = Number(prodStock);
     const parsedRating = Number(prodRating);
 
     if (!trimmedName) {
-      setProdError('Enter a product title.');
+      setProdError('أدخل اسماً صحيحاً للمنتج.');
       return;
     }
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
-      setProdError('Enter a valid price greater than $0.');
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 1) {
+      setProdError('أدخل سعراً صحيحاً بالدينار العراقي.');
       return;
     }
     if (!Number.isFinite(parsedStock) || parsedStock < 0) {
-      setProdError('Stock count cannot be negative.');
+      setProdError('لا يمكن أن تكون كمية المخزون سالبة.');
       return;
     }
 
     const candidateImg = prodUploadedImage ?? prodImageUrl.trim();
-    const safeImg = sanitizeImageUrl(candidateImg);
+    const safeImg = validateAdminImageUrl(candidateImg);
     if (candidateImg && !safeImg) {
-      setProdError('Image URL must start with https://, http://, /, or be a local upload.');
+      setProdError(
+        'يجب أن يبدأ رابط الصورة بـ https:// أو يكون ملف صورة صالحاً (PNG, JPEG, WebP, SVG).'
+      );
       return;
     }
 
     onAddProduct({
       name: trimmedName,
-      brand: prodBrand.trim() || 'TechLane',
+      brand: sanitizeText(prodBrand, 60) || 'تيك لين',
       category: prodCategory,
-      price: parsedPrice,
+      price: Math.round(parsedPrice),
       stock: Math.round(parsedStock),
       rating: Number.isFinite(parsedRating) ? parsedRating : 4.8,
       image: safeImg,
       specs: {
-        processorOrDriver: prodDriver.trim() || 'Custom Silicon / Driver',
-        memoryOrBattery: prodBattery.trim() || 'All-Day Power',
-        storageOrOutput: prodStorage.trim() || 'USB-C / High-Speed',
-        warranty: prodWarranty.trim() || '1-Year TechLane Care',
+        processorOrDriver:
+          sanitizeText(prodDriver, 120) || 'معمارية معالجة حديثة',
+        memoryOrBattery:
+          sanitizeText(prodBattery, 120) || 'كفاءة عالية طوال اليوم',
+        storageOrOutput:
+          sanitizeText(prodStorage, 120) || 'USB-C / سرعة فائقة',
+        warranty:
+          sanitizeText(prodWarranty, 120) || 'ضمان تيك لين لمدة سنة',
       },
     });
 
     // Reset form
     setProdName('');
-    setProdPrice('149');
+    setProdPrice('250000');
     setProdStock('12');
     setProdRating('4.8');
     setProdImageUrl('');
@@ -436,7 +490,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setProdDriver('');
     setProdBattery('');
     setProdStorage('');
-    setProdWarranty('1-Year TechLane Care');
+    setProdWarranty('ضمان تيك لين لمدة سنة');
     setProdError(null);
     setShowAddProduct(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -444,15 +498,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleCreatePromo = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedCode = sanitizePromoCodeInput(promoCodeInput);
     const pct = Number(promoPercentInput);
     if (!Number.isFinite(pct) || pct < 1 || pct > 90) {
-      setPromoError('Discount percentage must be between 1% and 90%.');
+      setPromoError('نسبة الخصم يجب أن تكون بين 1% و 90%.');
       return;
     }
     const res = onCreatePromoCode({
-      code: promoCodeInput,
+      code: cleanedCode,
       discountPercent: pct,
-      label: promoLabelInput,
+      label: sanitizeText(promoLabelInput, 80),
     });
     if (res.error) {
       setPromoError(res.error);
@@ -467,8 +522,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   if (!unlocked) {
     return (
       <article
-        aria-label="Admin Dashboard Lock"
-        className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-[#E0E3E6] dark:border-slate-800 shadow-sm flex flex-col gap-4"
+        aria-label="قفل لوحة الإدارة"
+        onFocusCapture={(e) => scrollFocusedFieldIntoView(e.target)}
+        className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-[#E0E3E6] dark:border-slate-800 shadow-sm max-h-[85dvh] overflow-y-auto overscroll-contain flex flex-col gap-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -482,7 +538,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-                  Store Admin Dashboard
+                  لوحة إدارة المتجر
                 </h3>
                 <span
                   className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
@@ -491,13 +547,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
                   }`}
                 >
-                  {hasAdminPin ? 'Locked' : 'Setup Required'}
+                  {hasAdminPin ? 'مقفلة' : 'يتطلب إعداد الرمز'}
                 </span>
               </div>
               <p className="text-xs text-[#5B5F61] dark:text-slate-400 mt-0.5">
                 {hasAdminPin
-                  ? 'Protected by your custom SHA-256 encrypted Admin PIN.'
-                  : 'Create an Admin PIN to manage products, promo codes, and orders.'}
+                  ? 'محمية برمزك الشخصي المشفّر بخوارزمية SHA-256.'
+                  : 'أنشئ رمزاً سرياً للوحة الإدارة للتحكم بالمنتجات وأكواد الخصم والطلبات.'}
               </p>
             </div>
           </div>
@@ -517,7 +573,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ) : (
                 <KeyRound className="w-4 h-4" aria-hidden="true" />
               )}
-              Admin
+              لوحة الإدارة
             </button>
           )}
         </div>
@@ -525,33 +581,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {promptOpen && !hasAdminPin && (
           <form
             onSubmit={handleSetupPinSubmit}
-            aria-label="Create New Admin PIN Form"
+            aria-label="نموذج إنشاء رمز إدارة جديد"
             className="p-4 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/80 border border-[#E0E3E6] dark:border-slate-700 flex flex-col gap-3"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h4 className="text-sm font-bold text-[#191C1E] dark:text-white">
-                  Create a New Admin PIN
+                  إنشاء رمز إدارة جديد
                 </h4>
                 <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-                  Choose a 4+ character PIN. Your PIN is encrypted with SHA-256 and never stored in plain text.
+                  اختر رمزاً من 4 خانات على الأقل. يتم تشفير الرمز بتقنية SHA-256 ولا يُحفظ كنص مكشوف.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSetupPin((prev) => !prev)}
-                aria-label={showSetupPin ? 'Hide setup PINs' : 'Show setup PINs'}
+                aria-label={showSetupPin ? 'إخفاء رمز الإعداد' : 'إظهار رمز الإعداد'}
                 className="text-xs font-semibold text-[#5B5F61] dark:text-slate-300 hover:text-[#191C1E] dark:hover:text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 {showSetupPin ? (
                   <>
                     <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                    Hide
+                    إخفاء
                   </>
                 ) : (
                   <>
                     <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                    Show
+                    إظهار
                   </>
                 )}
               </button>
@@ -560,7 +616,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                  New Admin PIN *
+                  رمز الإدارة الجديد *
                 </span>
                 <input
                   type={showSetupPin ? 'text' : 'password'}
@@ -572,15 +628,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setSetupPinInput(e.target.value);
                     if (setupError) setSetupError(null);
                   }}
-                  placeholder="Min 4 characters"
+                  placeholder="4 خانات على الأقل"
                   maxLength={16}
-                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-base sm:text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
                 />
               </label>
 
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                  Confirm Admin PIN *
+                  تأكيد رمز الإدارة *
                 </span>
                 <input
                   type={showSetupPin ? 'text' : 'password'}
@@ -591,9 +647,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setSetupConfirmInput(e.target.value);
                     if (setupError) setSetupError(null);
                   }}
-                  placeholder="Re-enter PIN"
+                  placeholder="أعد إدخال الرمز"
                   maxLength={16}
-                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-base sm:text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
                 />
               </label>
             </div>
@@ -615,7 +671,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }}
                 className="px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs font-semibold text-[#5B5F61] dark:text-slate-300 cursor-pointer"
               >
-                Cancel
+                إلغاء
               </button>
               <button
                 type="submit"
@@ -623,7 +679,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-[#2563EB] text-white text-xs sm:text-sm font-bold shadow-sm hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                {setupSubmitting ? 'Securing...' : 'Create PIN & Open Admin'}
+                {setupSubmitting ? 'جارٍ التأمين...' : 'إنشاء الرمز وفتح اللوحة'}
               </button>
             </div>
           </form>
@@ -632,7 +688,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {promptOpen && hasAdminPin && (
           <form
             onSubmit={handlePinSubmit}
-            aria-label="Unlock Admin Form"
+            aria-label="نموذج فتح لوحة الإدارة"
             className="flex flex-col gap-3 pt-1"
           >
             <div className="flex flex-col sm:flex-row gap-2.5">
@@ -647,15 +703,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setPinInput(e.target.value);
                     if (pinError) setPinError(null);
                   }}
-                  aria-label="Admin PIN"
-                  placeholder="Enter your Admin PIN"
+                  aria-label="رمز لوحة الإدارة"
+                  placeholder="أدخل رمز الإدارة"
                   maxLength={16}
-                  className="flex-1 bg-transparent border-0 p-0 font-mono text-sm text-[#191C1E] dark:text-white placeholder:text-[#5B5F61] dark:placeholder:text-slate-400 focus:outline-none tracking-widest"
+                  className="flex-1 bg-transparent border-0 p-0 font-mono text-base sm:text-sm text-[#191C1E] dark:text-white placeholder:text-[#5B5F61] dark:placeholder:text-slate-400 focus:outline-none tracking-widest"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPin((prev) => !prev)}
-                  aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                  aria-label={showPin ? 'إخفاء الرمز' : 'إظهار الرمز'}
                   className="text-[#5B5F61] dark:text-slate-400 hover:text-[#191C1E] dark:hover:text-white cursor-pointer"
                 >
                   {showPin ? (
@@ -676,7 +732,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }}
                   className="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs font-semibold text-[#5B5F61] dark:text-slate-300 cursor-pointer"
                 >
-                  Cancel
+                  إلغاء
                 </button>
                 <button
                   type="submit"
@@ -684,7 +740,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs sm:text-sm font-bold shadow-sm hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer"
                 >
                   <LockOpen className="w-4 h-4" aria-hidden="true" />
-                  {unlockSubmitting ? 'Verifying...' : 'Unlock Admin'}
+                  {unlockSubmitting ? 'جارٍ التحقق...' : 'فتح لوحة الإدارة'}
                 </button>
               </div>
             </div>
@@ -702,11 +758,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const activePromoCount = promoCodes.filter((p) => p.active).length;
   const totalRevenue = orders.reduce((sum, o) => sum + o.total, 0);
-  const previewSrc = prodUploadedImage ?? sanitizeImageUrl(prodImageUrl);
+  const previewSrc = prodUploadedImage ?? validateAdminImageUrl(prodImageUrl);
 
   return (
     <section
-      aria-label="Admin Dashboard"
+      aria-label="لوحة الإدارة"
+      onFocusCapture={(e) => scrollFocusedFieldIntoView(e.target)}
       className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-[#E0E3E6] dark:border-slate-800 shadow-sm flex flex-col gap-5"
     >
       {/* Admin Header */}
@@ -718,14 +775,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="font-display text-xl text-[#191C1E] dark:text-white">
-                Admin Dashboard
+                لوحة الإدارة
               </h2>
               <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-semibold">
-                Unlocked
+                مفتوحة
               </span>
             </div>
             <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-              Changes sync live across storefront, cart, and order tracking
+              تتزامن جميع التعديلات مباشرة مع واجهة المتجر والسلة وتتبع الطلبات
             </p>
           </div>
         </div>
@@ -736,7 +793,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E0E3E6] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-xs font-semibold text-[#191C1E] dark:text-slate-200 hover:bg-[#EFF1F4] dark:hover:bg-slate-700 transition-colors cursor-pointer"
         >
           <Lock className="w-3.5 h-3.5 text-[#5B5F61] dark:text-slate-400" aria-hidden="true" />
-          Lock Admin
+          قفل اللوحة
         </button>
       </div>
 
@@ -744,7 +801,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
         <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/60 border border-[#E0E3E6] dark:border-slate-700">
           <span className="block text-[11px] font-medium text-[#5B5F61] dark:text-slate-400">
-            Catalog Products
+            إجمالي المنتجات
           </span>
           <span className="font-display text-xl text-[#191C1E] dark:text-white">
             {products.length}
@@ -752,7 +809,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
         <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/60 border border-[#E0E3E6] dark:border-slate-700">
           <span className="block text-[11px] font-medium text-[#5B5F61] dark:text-slate-400">
-            Active Promos
+            الأكواد الفعالة
           </span>
           <span className="font-display text-xl text-[#2563EB]">
             {activePromoCount} / {promoCodes.length}
@@ -760,7 +817,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
         <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/60 border border-[#E0E3E6] dark:border-slate-700">
           <span className="block text-[11px] font-medium text-[#5B5F61] dark:text-slate-400">
-            Customer Orders
+            طلبات العملاء
           </span>
           <span className="font-display text-xl text-[#191C1E] dark:text-white">
             {orders.length}
@@ -768,10 +825,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
         <div className="p-3 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/60 border border-[#E0E3E6] dark:border-slate-700">
           <span className="block text-[11px] font-medium text-[#5B5F61] dark:text-slate-400">
-            Store Revenue
+            إجمالي المبيعات
           </span>
-          <span className="font-display text-xl text-[#191C1E] dark:text-white">
-            {formatCurrency(totalRevenue)}
+          <span className="font-display text-lg text-[#191C1E] dark:text-white whitespace-nowrap">
+            {formatIQD(totalRevenue)}
           </span>
         </div>
       </div>
@@ -779,15 +836,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Admin Section Sub-tabs */}
       <div
         role="tablist"
-        aria-label="Admin Management Sections"
+        aria-label="أقسام لوحة الإدارة"
         className="flex flex-wrap items-center gap-2"
       >
         {(
           [
-            { id: 'products', label: 'Products', count: products.length, icon: Package },
-            { id: 'promos', label: 'Promo Codes', count: promoCodes.length, icon: Tag },
-            { id: 'orders', label: 'Orders', count: orders.length, icon: ReceiptText },
-            { id: 'settings', label: 'Settings', count: null, icon: Settings },
+            { id: 'products', label: 'المنتجات', count: products.length, icon: Package },
+            { id: 'promos', label: 'أكواد الخصم', count: promoCodes.length, icon: Tag },
+            { id: 'orders', label: 'الطلبات', count: orders.length, icon: ReceiptText },
+            { id: 'settings', label: 'إعدادات الأمان', count: null, icon: Settings },
           ] as const
         ).map((tab) => {
           const active = adminTab === tab.id;
@@ -829,10 +886,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-                Product Inventory Manager
+                إدارة المنتجات والمخزون
               </h3>
               <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-                Add new electronics, adjust prices or stock inline, or remove items
+                أضف منتجات جديدة أو عدّل الأسعار والمخزون مباشرة أو احذف المنتجات
               </p>
             </div>
             <button
@@ -843,12 +900,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {showAddProduct ? (
                 <>
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  Close Form
+                  إغلاق النموذج
                 </>
               ) : (
                 <>
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  Add New Product
+                  إضافة منتج جديد
                 </>
               )}
             </button>
@@ -857,17 +914,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {showAddProduct && (
             <form
               onSubmit={handleCreateProduct}
-              aria-label="Add New Product Form"
-              className="p-4 rounded-2xl bg-[#F8FAFC] dark:bg-slate-800/80 border border-[#2563EB]/30 flex flex-col gap-4"
+              aria-label="نموذج إضافة منتج جديد"
+              className="p-4 rounded-2xl bg-[#F8FAFC] dark:bg-slate-800/80 border border-[#2563EB]/30 max-h-[85dvh] overflow-y-auto overscroll-contain flex flex-col gap-4"
             >
               <div className="flex items-center justify-between">
                 <h4 className="font-display text-lg text-[#191C1E] dark:text-white">
-                  New Tech Product
+                  منتج تقني جديد
                 </h4>
                 {previewSrc && (
                   <img
                     src={previewSrc}
-                    alt="New product preview"
+                    alt="معاينة صورة المنتج الجديد"
                     className="w-12 h-12 rounded-lg object-cover border border-[#E0E3E6] dark:border-slate-700"
                   />
                 )}
@@ -876,26 +933,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <label className="flex flex-col gap-1 sm:col-span-2 lg:col-span-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Title *
+                    اسم المنتج *
                   </span>
                   <input
                     type="text"
                     required
                     value={prodName}
-                    onChange={(e) => setProdName(e.target.value)}
-                    placeholder="e.g. Studio Display 5K"
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    onChange={(e) => setProdName(sanitizeTextLive(e.target.value, 120))}
+                    placeholder="مثال: شاشة ستوديو 5K"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Category
+                    التصنيف
                   </span>
                   <select
                     value={prodCategory}
                     onChange={(e) => setProdCategory(e.target.value as ProductCategory)}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   >
                     {PRODUCT_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -907,12 +964,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Brand
+                    الماركة
                   </span>
                   <select
                     value={prodBrand}
                     onChange={(e) => setProdBrand(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   >
                     {BRANDS.map((b) => (
                       <option key={b} value={b}>
@@ -924,22 +981,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Price ($) *
+                    السعر (د.ع) *
                   </span>
                   <input
                     type="number"
-                    min="0.01"
-                    step="0.01"
+                    min="1"
+                    step="1"
                     required
                     value={prodPrice}
                     onChange={(e) => setProdPrice(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Stock Count *
+                    الكمية بالمخزون *
                   </span>
                   <input
                     type="number"
@@ -948,13 +1005,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     required
                     value={prodStock}
                     onChange={(e) => setProdStock(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Rating (1.0 – 5.0)
+                    التقييم (1.0 – 5.0)
                   </span>
                   <input
                     type="number"
@@ -963,7 +1020,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     step="0.1"
                     value={prodRating}
                     onChange={(e) => setProdRating(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
               </div>
@@ -972,17 +1029,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                 <label className="flex flex-col gap-1 sm:col-span-7">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Image URL (optional)
+                    رابط الصورة HTTPS (اختياري)
                   </span>
                   <input
                     type="text"
+                    inputMode="url"
                     value={prodImageUrl}
                     onChange={(e) => {
                       setProdImageUrl(e.target.value);
                       if (prodUploadedImage) setProdUploadedImage(null);
+                      if (prodError) setProdError(null);
                     }}
-                    placeholder="https://... or /src/assets/images/..."
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    placeholder="https://example.com/product.jpg"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
@@ -992,7 +1051,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     type="file"
                     accept="image/*"
                     onChange={handleFileUpload}
-                    aria-label="Upload product image file"
+                    aria-label="رفع صورة المنتج من الجهاز"
                     className="hidden"
                   />
                   <button
@@ -1001,7 +1060,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs font-semibold text-[#191C1E] dark:text-slate-200 hover:bg-[#EFF1F4] dark:hover:bg-slate-700 transition-colors cursor-pointer"
                   >
                     <ImagePlus className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
-                    {prodUploadedImage ? 'Image Uploaded' : 'Upload Local Image'}
+                    {prodUploadedImage ? 'تم رفع الصورة' : 'رفع صورة من الجهاز'}
                   </button>
                   {prodUploadedImage && (
                     <button
@@ -1010,7 +1069,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setProdUploadedImage(null);
                         if (fileInputRef.current) fileInputRef.current.value = '';
                       }}
-                      aria-label="Clear uploaded image"
+                      aria-label="إزالة الصورة المرفوعة"
                       className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-[#DE3730] cursor-pointer"
                     >
                       <X className="w-4 h-4" />
@@ -1023,53 +1082,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Processor / Driver Spec
+                    المعالج / المشغل
                   </span>
                   <input
                     type="text"
                     value={prodDriver}
-                    onChange={(e) => setProdDriver(e.target.value)}
-                    placeholder="e.g. Apple M4 Pro / 40mm Neodymium"
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    onChange={(e) =>
+                      setProdDriver(sanitizeTextLive(e.target.value, 120))
+                    }
+                    placeholder="مثال: Apple M4 Pro"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Memory / Battery Spec
+                    الذاكرة / البطارية
                   </span>
                   <input
                     type="text"
                     value={prodBattery}
-                    onChange={(e) => setProdBattery(e.target.value)}
-                    placeholder="e.g. 16GB RAM · 24hr Battery"
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    onChange={(e) =>
+                      setProdBattery(sanitizeTextLive(e.target.value, 120))
+                    }
+                    placeholder="مثال: 16GB RAM · 24 ساعة"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Storage / Output Spec
+                    التخزين / المنافذ
                   </span>
                   <input
                     type="text"
                     value={prodStorage}
-                    onChange={(e) => setProdStorage(e.target.value)}
-                    placeholder="e.g. 512GB NVMe / USB-C PD"
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    onChange={(e) =>
+                      setProdStorage(sanitizeTextLive(e.target.value, 120))
+                    }
+                    placeholder="مثال: 512GB NVMe / USB-C"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
 
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                    Warranty Spec
+                    الضمان
                   </span>
                   <input
                     type="text"
                     value={prodWarranty}
-                    onChange={(e) => setProdWarranty(e.target.value)}
-                    placeholder="e.g. 2-Year Official Warranty"
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                    onChange={(e) =>
+                      setProdWarranty(sanitizeTextLive(e.target.value, 120))
+                    }
+                    placeholder="مثال: ضمان تيك لين لمدة سنتين"
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </label>
               </div>
@@ -1086,13 +1153,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onClick={() => setShowAddProduct(false)}
                   className="px-4 py-2 rounded-full bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs font-semibold text-[#5B5F61] dark:text-slate-300 cursor-pointer"
                 >
-                  Cancel
+                  إلغاء
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 rounded-full bg-[#2563EB] text-white text-xs font-bold shadow-sm hover:bg-[#1D4ED8] transition-colors cursor-pointer"
                 >
-                  Save Product to Catalog
+                  حفظ المنتج في المتجر
                 </button>
               </div>
             </form>
@@ -1116,35 +1183,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="flex flex-col gap-4">
           <div>
             <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-              Promo Code Manager
+              إدارة أكواد الخصم
             </h3>
             <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-              Create storewide discount codes or toggle them active/inactive for cart checkout
+              أنشئ أكواد خصم للمتجر أو فعّلها وأوقفها مباشرة عند الدفع
             </p>
           </div>
 
           <form
             onSubmit={handleCreatePromo}
-            aria-label="Create Promo Code Form"
+            aria-label="نموذج إنشاء كود خصم"
             className="p-4 rounded-2xl bg-[#F8FAFC] dark:bg-slate-800/80 border border-[#E0E3E6] dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
           >
             <label className="flex flex-col gap-1 sm:col-span-3">
               <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                Promo Code *
+                كود الخصم *
               </span>
               <input
                 type="text"
                 required
                 value={promoCodeInput}
-                onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
-                placeholder="e.g. VIP20"
-                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-xs uppercase text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                onChange={(e) =>
+                  setPromoCodeInput(sanitizePromoCodeInput(e.target.value))
+                }
+                placeholder="مثال: VIP20"
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-base sm:text-xs uppercase text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
               />
             </label>
 
             <label className="flex flex-col gap-1 sm:col-span-3">
               <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                Discount (%) *
+                نسبة الخصم (%) *
               </span>
               <input
                 type="number"
@@ -1153,20 +1222,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 required
                 value={promoPercentInput}
                 onChange={(e) => setPromoPercentInput(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
               />
             </label>
 
             <label className="flex flex-col gap-1 sm:col-span-4">
               <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                Description Label
+                وصف العرض
               </span>
               <input
                 type="text"
                 value={promoLabelInput}
-                onChange={(e) => setPromoLabelInput(e.target.value)}
-                placeholder="e.g. 20% OFF VIP Members"
-                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                onChange={(e) =>
+                  setPromoLabelInput(sanitizeTextLive(e.target.value, 80))
+                }
+                placeholder="مثال: خصم 20% لأعضاء تيك لين"
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-xs text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB]"
               />
             </label>
 
@@ -1175,7 +1246,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="submit"
                 className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] text-white text-xs font-bold shadow-sm hover:bg-[#1D4ED8] transition-colors cursor-pointer whitespace-nowrap"
               >
-                Create Code
+                إنشاء الكود
               </button>
             </div>
           </form>
@@ -1198,10 +1269,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </span>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-[#191C1E] dark:text-white truncate">
-                      {Math.round(promo.discountRate * 100)}% OFF · {promo.label}
+                      خصم {Math.round(promo.discountRate * 100)}% · {promo.label}
                     </div>
                     <div className="text-[11px] text-[#5B5F61] dark:text-slate-400">
-                      Created {promo.createdAt} · {promo.active ? 'Active at checkout' : 'Paused'}
+                      أُنشئ في {promo.createdAt} · {promo.active ? 'مفعّل عند الدفع' : 'متوقف مؤقتاً'}
                     </div>
                   </div>
                 </div>
@@ -1211,7 +1282,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     type="button"
                     role="switch"
                     aria-checked={promo.active}
-                    aria-label={`Toggle ${promo.code} active status`}
+                    aria-label={`تبديل حالة كود ${promo.code}`}
                     onClick={() => onTogglePromoCode(promo.code)}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
                       promo.active ? 'bg-[#2563EB]' : 'bg-[#C4C7CA] dark:bg-slate-600'
@@ -1219,7 +1290,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <span
                       className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
-                        promo.active ? 'translate-x-5' : 'translate-x-0'
+                        promo.active ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
@@ -1227,7 +1298,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeletePromoCode(promo.code)}
-                    aria-label={`Delete promo code ${promo.code}`}
+                    aria-label={`حذف كود الخصم ${promo.code}`}
                     className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-[#DE3730] hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1244,16 +1315,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="flex flex-col gap-4">
           <div>
             <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-              Customer Order Manager
+              إدارة طلبات العملاء
             </h3>
             <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-              Inspect incoming customer orders and update live fulfillment status
+              راجع الطلبات الواردة وحدّث حالة التوصيل مباشرة
             </p>
           </div>
 
           {orders.length === 0 ? (
             <p className="text-sm text-[#5B5F61] dark:text-slate-400 py-6 text-center">
-              No customer orders have been placed yet.
+              لا توجد طلبات مسجلة حتى الآن.
             </p>
           ) : (
             <div className="flex flex-col gap-3">
@@ -1266,26 +1337,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-xs font-bold text-[#2563EB]">
-                          Order #{order.id}
+                          طلب #{order.id}
                         </span>
                         <span className="text-xs text-[#5B5F61] dark:text-slate-400">
-                          {order.createdAt} · {order.paymentMethod}
+                          {order.createdAt} · {PAYMENT_LABEL_AR[order.paymentMethod]}
                         </span>
                       </div>
                       <p className="text-xs text-[#191C1E] dark:text-slate-200 mt-1">
                         {order.items
                           .map((i) => `${i.quantity}x ${i.name}`)
-                          .join(', ')}
+                          .join('، ')}
                       </p>
                     </div>
 
-                    <div className="text-right tabular-nums">
-                      <span className="font-display text-lg text-[#191C1E] dark:text-white">
-                        {formatCurrency(order.total)}
+                    <div className="text-end tabular-nums">
+                      <span className="font-display text-lg text-[#191C1E] dark:text-white whitespace-nowrap">
+                        {formatIQD(order.total)}
                       </span>
                       {order.promoCode && (
                         <span className="block text-[11px] font-mono text-[#2563EB]">
-                          Promo {order.promoCode}
+                          كود {order.promoCode}
                         </span>
                       )}
                     </div>
@@ -1293,11 +1364,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E0E3E6] dark:border-slate-700">
                     <span className="text-xs font-semibold text-[#5B5F61] dark:text-slate-400">
-                      Delivery Status:
+                      حالة التوصيل:
                     </span>
                     <div
                       role="group"
-                      aria-label={`Delivery status for Order ${order.id}`}
+                      aria-label={`حالة التوصيل للطلب ${order.id}`}
                       className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-[#E0E3E6] dark:border-slate-700"
                     >
                       {ORDER_STATUSES.map((status) => {
@@ -1318,7 +1389,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 : 'text-[#5B5F61] dark:text-slate-400 hover:text-[#191C1E] dark:hover:text-white'
                             }`}
                           >
-                            {status}
+                            {ORDER_STATUS_AR[status]}
                           </button>
                         );
                       })}
@@ -1337,27 +1408,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-                Admin Security Settings
+                إعدادات أمان الإدارة
               </h3>
               <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-                Update your store Admin PIN. Credentials are salted and hashed locally via Web Crypto SHA-256.
+                حدّث رمز الدخول للوحة الإدارة. يتم تشفير الرمز محلياً بتقنية Web Crypto SHA-256.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowChangePins((prev) => !prev)}
-              aria-label={showChangePins ? 'Hide PIN inputs' : 'Show PIN inputs'}
+              aria-label={showChangePins ? 'إخفاء حقول الرمز' : 'إظهار حقول الرمز'}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFF1F4] dark:bg-slate-800 text-xs font-semibold text-[#191C1E] dark:text-slate-200 cursor-pointer shrink-0"
             >
               {showChangePins ? (
                 <>
                   <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                  Hide
+                  إخفاء
                 </>
               ) : (
                 <>
                   <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                  Show
+                  إظهار
                 </>
               )}
             </button>
@@ -1365,7 +1436,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <form
             onSubmit={handleChangePinSubmit}
-            aria-label="Change Admin PIN Form"
+            aria-label="نموذج تغيير رمز الإدارة"
             className="p-4 rounded-2xl bg-[#F8FAFC] dark:bg-slate-800/80 border border-[#E0E3E6] dark:border-slate-700 flex flex-col gap-4"
           >
             <div className="flex items-center gap-2.5">
@@ -1374,10 +1445,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
               <div>
                 <h4 className="text-sm font-bold text-[#191C1E] dark:text-white">
-                  Change Admin PIN
+                  تغيير رمز الإدارة
                 </h4>
                 <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-                  Enter your current PIN followed by your new PIN and confirmation
+                  أدخل الرمز الحالي متبوعاً بالرمز الجديد وتأكيده
                 </p>
               </div>
             </div>
@@ -1385,7 +1456,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                  Current PIN *
+                  الرمز الحالي *
                 </span>
                 <input
                   type={showChangePins ? 'text' : 'password'}
@@ -1397,15 +1468,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     if (changePinError) setChangePinError(null);
                     if (changePinSuccess) setChangePinSuccess(null);
                   }}
-                  placeholder="Current PIN"
+                  placeholder="الرمز الحالي"
                   maxLength={16}
-                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-base sm:text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
                 />
               </label>
 
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                  New PIN *
+                  الرمز الجديد *
                 </span>
                 <input
                   type={showChangePins ? 'text' : 'password'}
@@ -1417,15 +1488,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     if (changePinError) setChangePinError(null);
                     if (changePinSuccess) setChangePinSuccess(null);
                   }}
-                  placeholder="Min 4 characters"
+                  placeholder="4 خانات على الأقل"
                   maxLength={16}
-                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-base sm:text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
                 />
               </label>
 
               <label className="flex flex-col gap-1">
                 <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
-                  Confirm New PIN *
+                  تأكيد الرمز الجديد *
                 </span>
                 <input
                   type={showChangePins ? 'text' : 'password'}
@@ -1437,9 +1508,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     if (changePinError) setChangePinError(null);
                     if (changePinSuccess) setChangePinSuccess(null);
                   }}
-                  placeholder="Confirm new PIN"
+                  placeholder="تأكيد الرمز الجديد"
                   maxLength={16}
-                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 font-mono text-base sm:text-sm text-[#191C1E] dark:text-white focus:outline-none focus:border-[#2563EB] tracking-widest"
                 />
               </label>
             </div>
@@ -1467,7 +1538,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs sm:text-sm font-bold shadow-sm hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                {changeSubmitting ? 'Updating PIN...' : 'Update Admin PIN'}
+                {changeSubmitting ? 'جارٍ التحديث...' : 'تحديث رمز الإدارة'}
               </button>
             </div>
           </form>

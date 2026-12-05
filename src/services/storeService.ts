@@ -10,68 +10,105 @@ import type {
   ProductCategory,
   PromoCode,
 } from '../types/store';
+import {
+  sanitizeImageUrl,
+  sanitizePromoCodeInput,
+  sanitizeText,
+  validateAdminImageUrl,
+} from '../utils/security';
+import { reconcileCartWithCatalog } from '../utils/storeLogic';
+
+export { sanitizeImageUrl, validateAdminImageUrl };
 
 export const STORAGE_KEYS = {
-  PRODUCTS: 'techlane_products_v1',
-  PROMO_CODES: 'techlane_promo_codes_v1',
-  CART: 'techlane_cart_v1',
-  FAVORITES: 'techlane_favorites_v1',
-  ORDERS: 'techlane_orders_v1',
-  APPLIED_PROMO: 'techlane_promo_v1',
+  PRODUCTS: 'techlane_products_ar_v1',
+  PROMO_CODES: 'techlane_promo_codes_ar_v1',
+  CART: 'techlane_cart_ar_v1',
+  FAVORITES: 'techlane_favorites_ar_v1',
+  ORDERS: 'techlane_orders_ar_v1',
+  APPLIED_PROMO: 'techlane_promo_ar_v1',
   DARK: 'techlane_dark_v1',
   ADMIN_PIN_HASH: 'admin_pin_hash',
   ADMIN_UNLOCKED: 'techlane_admin_unlocked_v1',
 } as const;
 
+const VALID_PRODUCT_CATEGORIES = new Set<ProductCategory>([
+  'هواتف ذكية',
+  'لابتوبات',
+  'سماعات وصوتيات',
+  'ساعات ذكية',
+  'ألعاب',
+  'إكسسوارات',
+]);
+
+const VALID_COLOR_FAMILIES = new Set<ColorFamily>([
+  'أسود',
+  'فضي وتيتانيوم',
+  'أزرق',
+  'برتقالي',
+]);
+
+const VALID_SVG_TYPES = new Set<HardwareSvgType>([
+  'smartphone-ultra',
+  'gaming-laptop',
+  'earbuds',
+  'smartwatch-round',
+  'controller',
+  'gan-charger',
+  'mouse',
+  'powerbank',
+  'handheld',
+]);
+
 export const SEED_PROMO_CODES: PromoCode[] = [
   {
     code: 'TECH30',
-    label: '30% OFF Smart Gadgets',
+    label: 'خصم 30% على أحدث الإلكترونيات',
     discountRate: 0.3,
     active: true,
-    createdAt: 'Dec 01, 2026',
+    createdAt: '01 كانون الأول 2026',
   },
   {
     code: 'WELCOME10',
-    label: '10% OFF First Order',
+    label: 'خصم 10% على طلبك الأول',
     discountRate: 0.1,
     active: true,
-    createdAt: 'Dec 01, 2026',
+    createdAt: '01 كانون الأول 2026',
   },
 ];
 
 export const SEED_CART: CartItem[] = [
   {
-    key: 'sony-wh1000xm5__Midnight Black__Standard',
+    key: 'sony-wh1000xm5__أسود ليلي__قياسي',
     productId: 'sony-wh1000xm5',
-    name: 'Sony WH-1000XM5 Headphones',
+    name: 'سماعات Sony WH-1000XM5 اللاسلكية',
     brand: 'Sony',
-    unitPrice: 349,
+    unitPrice: 480000,
     quantity: 1,
-    selectedColor: 'Midnight Black',
-    selectedCapacity: 'Standard',
+    selectedColor: 'أسود ليلي',
+    selectedCapacity: 'قياسي',
     image: '/src/assets/images/tech_headphones_sony_1796451259920.jpg',
   },
   {
-    key: 'apple-watch-ultra-2__Alpine Orange Loop__Standard',
+    key: 'apple-watch-ultra-2__سوار برتقالي ألبين__قياسي',
     productId: 'apple-watch-ultra-2',
-    name: 'Apple Watch Ultra 2',
+    name: 'ساعة Apple Watch Ultra 2',
     brand: 'Apple',
-    unitPrice: 799,
+    unitPrice: 1090000,
     quantity: 1,
-    selectedColor: 'Alpine Orange Loop',
-    selectedCapacity: 'Standard',
+    selectedColor: 'سوار برتقالي ألبين',
+    selectedCapacity: 'قياسي',
     image: '/src/assets/images/tech_watch_ultra_1796451261555.jpg',
   },
   {
-    key: 'logitech-mx-master-3s__Graphite__Standard',
+    key: 'logitech-mx-master-3s__رمادي جرافيت__قياسي',
     productId: 'logitech-mx-master-3s',
-    name: 'Logitech MX Master 3S Mouse',
+    name: 'ماوس Logitech MX Master 3S الاحترافي',
     brand: 'Logitech',
-    unitPrice: 99,
+    unitPrice: 135000,
     quantity: 1,
-    selectedColor: 'Graphite',
-    selectedCapacity: 'Standard',
+    selectedColor: 'رمادي جرافيت',
+    selectedCapacity: 'قياسي',
     svgType: 'mouse',
   },
 ];
@@ -81,21 +118,21 @@ export const SEED_FAVORITES: string[] = ['sony-wh1000xm5', 'macbook-pro-m4'];
 export const SEED_ORDERS: Order[] = [
   {
     id: 'TL-8421',
-    createdAt: 'Dec 01, 2026',
+    createdAt: '01 كانون الأول 2026',
     status: 'Delivered',
     paymentMethod: 'Apple Pay',
-    customerName: 'Alex Mercer',
+    customerName: 'علي المنصور',
     promoCode: null,
-    subtotal: 999,
+    subtotal: 1450000,
     discount: 0,
-    total: 999,
+    total: 1450000,
     items: [
       {
         productId: 'iphone-16-pro',
-        name: 'iPhone 16 Pro',
-        variant: 'Natural Titanium · 256GB',
+        name: 'آيفون 16 برو - iPhone 16 Pro',
+        variant: 'تيتانيوم طبيعي · 256GB',
         quantity: 1,
-        unitPrice: 999,
+        unitPrice: 1450000,
       },
     ],
   },
@@ -127,34 +164,23 @@ function getDefaultStorage(): StorageLike {
   return createMemoryStorage();
 }
 
-export function sanitizeImageUrl(url?: string): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  if (!trimmed) return undefined;
-  if (
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('data:image/')
-  ) {
-    return trimmed;
-  }
-  return undefined;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function defaultSvgForCategory(category: ProductCategory): HardwareSvgType {
   switch (category) {
-    case 'Smartphones':
+    case 'هواتف ذكية':
       return 'smartphone-ultra';
-    case 'Laptops':
+    case 'لابتوبات':
       return 'gaming-laptop';
-    case 'Audio & Headphones':
+    case 'سماعات وصوتيات':
       return 'earbuds';
-    case 'Smartwatches':
+    case 'ساعات ذكية':
       return 'smartwatch-round';
-    case 'Gaming':
+    case 'ألعاب':
       return 'controller';
-    case 'Accessories':
+    case 'إكسسوارات':
     default:
       return 'gan-charger';
   }
@@ -162,28 +188,28 @@ function defaultSvgForCategory(category: ProductCategory): HardwareSvgType {
 
 function colorHexForFamily(family: ColorFamily): string {
   switch (family) {
-    case 'Blue':
+    case 'أزرق':
       return '#2563EB';
-    case 'Orange':
+    case 'برتقالي':
       return '#F97316';
-    case 'Silver & Titanium':
+    case 'فضي وتيتانيوم':
       return '#94A3B8';
-    case 'Black':
+    case 'أسود':
     default:
       return '#18181B';
   }
 }
 
-function normalizeOrderStatus(status: string): OrderStatus {
+function normalizeOrderStatus(status: unknown): OrderStatus {
   if (status === 'Delivered') return 'Delivered';
   if (status === 'Shipped') return 'Shipped';
   return 'Processing';
 }
 
 function formatTodayDate(): string {
-  return new Date().toLocaleDateString('en-US', {
-    month: 'short',
+  return new Date().toLocaleDateString('ar-IQ-u-nu-latn', {
     day: '2-digit',
+    month: 'long',
     year: 'numeric',
   });
 }
@@ -198,9 +224,317 @@ function slugifyProductId(name: string): string {
   return `${base || 'tech-item'}-${suffix}`;
 }
 
+function validateProductRecord(raw: unknown): Product | null {
+  if (!isPlainObject(raw)) return null;
+  if (typeof raw.id !== 'string' || typeof raw.name !== 'string') return null;
+
+  const id = sanitizeText(raw.id, 64);
+  const name = sanitizeText(raw.name, 120);
+  const brand = sanitizeText(typeof raw.brand === 'string' ? raw.brand : 'تيك لين', 60);
+  if (!id || !name || !brand) return null;
+
+  const category =
+    typeof raw.category === 'string' &&
+    VALID_PRODUCT_CATEGORIES.has(raw.category as ProductCategory)
+      ? (raw.category as ProductCategory)
+      : null;
+  if (!category) return null;
+
+  const price = Number(raw.price);
+  const stock = Number(raw.stock);
+  const rating = Number(raw.rating);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  if (!Number.isFinite(stock) || stock < 0) return null;
+
+  const safeRating = Number.isFinite(rating)
+    ? Math.min(5, Math.max(1, Number(rating.toFixed(1))))
+    : 4.8;
+  const reviewCount =
+    Number.isFinite(Number(raw.reviewCount)) && Number(raw.reviewCount) >= 0
+      ? Math.round(Number(raw.reviewCount))
+      : 1;
+
+  const originalPrice =
+    raw.originalPrice !== undefined &&
+    Number.isFinite(Number(raw.originalPrice)) &&
+    Number(raw.originalPrice) > price
+      ? Math.round(Number(raw.originalPrice))
+      : undefined;
+
+  const safeImage =
+    typeof raw.image === 'string' ? sanitizeImageUrl(raw.image) : undefined;
+  const svgType =
+    typeof raw.svgType === 'string' &&
+    VALID_SVG_TYPES.has(raw.svgType as HardwareSvgType)
+      ? (raw.svgType as HardwareSvgType)
+      : safeImage
+        ? undefined
+        : defaultSvgForCategory(category);
+
+  const rawColors = Array.isArray(raw.colors) ? raw.colors : [];
+  const colors = rawColors
+    .map((c) => {
+      if (!isPlainObject(c) || typeof c.name !== 'string') return null;
+      const cName = sanitizeText(c.name, 60);
+      if (!cName) return null;
+      const family = VALID_COLOR_FAMILIES.has(c.family as ColorFamily)
+        ? (c.family as ColorFamily)
+        : 'أسود';
+      const hex =
+        typeof c.hex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c.hex.trim())
+          ? c.hex.trim()
+          : colorHexForFamily(family);
+      return { name: cName, hex, family };
+    })
+    .filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+  const capacities = Array.isArray(raw.capacities)
+    ? raw.capacities
+        .filter((cap): cap is string => typeof cap === 'string')
+        .map((cap) => sanitizeText(cap, 40))
+        .filter(Boolean)
+    : [];
+
+  const rawSpecs = isPlainObject(raw.specs) ? raw.specs : {};
+  const specs = {
+    processorOrDriver:
+      sanitizeText(
+        typeof rawSpecs.processorOrDriver === 'string'
+          ? rawSpecs.processorOrDriver
+          : 'معمارية معالجة حديثة',
+        120
+      ) || 'معمارية معالجة حديثة',
+    memoryOrBattery:
+      sanitizeText(
+        typeof rawSpecs.memoryOrBattery === 'string'
+          ? rawSpecs.memoryOrBattery
+          : 'كفاءة عالية طوال اليوم',
+        120
+      ) || 'كفاءة عالية طوال اليوم',
+    storageOrOutput:
+      sanitizeText(
+        typeof rawSpecs.storageOrOutput === 'string'
+          ? rawSpecs.storageOrOutput
+          : 'USB-C / سرعة فائقة',
+        120
+      ) || 'USB-C / سرعة فائقة',
+    warranty:
+      sanitizeText(
+        typeof rawSpecs.warranty === 'string'
+          ? rawSpecs.warranty
+          : 'ضمان تيك لين لمدة سنة',
+        120
+      ) || 'ضمان تيك لين لمدة سنة',
+  };
+
+  const rawReview = isPlainObject(raw.review) ? raw.review : {};
+  const review = {
+    author:
+      sanitizeText(
+        typeof rawReview.author === 'string' ? rawReview.author : 'مختبر تيك لين',
+        60
+      ) || 'مختبر تيك لين',
+    badge:
+      sanitizeText(
+        typeof rawReview.badge === 'string'
+          ? rawReview.badge
+          : 'مراجعة تقنية موثقة',
+        60
+      ) || 'مراجعة تقنية موثقة',
+    rating:
+      Number.isFinite(Number(rawReview.rating)) &&
+      Number(rawReview.rating) >= 1 &&
+      Number(rawReview.rating) <= 5
+        ? Number(rawReview.rating)
+        : safeRating,
+    comment:
+      sanitizeText(
+        typeof rawReview.comment === 'string'
+          ? rawReview.comment
+          : 'تم اختباره واعتماده من قبل فريق تيك لين.',
+        300
+      ) || 'تم اختباره واعتماده من قبل فريق تيك لين.',
+  };
+
+  return {
+    id,
+    name,
+    brand,
+    category,
+    price: Math.max(1, Math.round(price)),
+    ...(originalPrice ? { originalPrice } : {}),
+    rating: safeRating,
+    reviewCount,
+    stock: Math.round(stock),
+    ...(safeImage ? { image: safeImage } : {}),
+    ...(svgType ? { svgType } : {}),
+    description:
+      sanitizeText(
+        typeof raw.description === 'string' ? raw.description : name,
+        500
+      ) || name,
+    colors:
+      colors.length > 0
+        ? colors
+        : [{ name: 'أسود أوبسيديان', hex: '#18181B', family: 'أسود' }],
+    capacities: capacities.length > 0 ? capacities : ['قياسي'],
+    specs,
+    review,
+    featured: Boolean(raw.featured),
+  };
+}
+
+function validatePromoRecord(raw: unknown): PromoCode | null {
+  if (!isPlainObject(raw)) return null;
+  if (typeof raw.code !== 'string') return null;
+
+  const code = sanitizePromoCodeInput(raw.code);
+  if (code.length < 3) return null;
+
+  const rate = Number(raw.discountRate);
+  if (!Number.isFinite(rate) || rate <= 0 || rate > 0.9) return null;
+
+  const pct = Math.round(rate * 100);
+  const label =
+    sanitizeText(typeof raw.label === 'string' ? raw.label : '', 80) ||
+    `خصم ${pct}% على جميع المنتجات`;
+
+  return {
+    code,
+    label,
+    discountRate: Number(rate.toFixed(2)),
+    active: typeof raw.active === 'boolean' ? raw.active : true,
+    createdAt:
+      sanitizeText(
+        typeof raw.createdAt === 'string' ? raw.createdAt : formatTodayDate(),
+        40
+      ) || formatTodayDate(),
+  };
+}
+
+function validateCartItemRecord(raw: unknown): CartItem | null {
+  if (!isPlainObject(raw)) return null;
+  if (typeof raw.productId !== 'string') return null;
+
+  const productId = sanitizeText(raw.productId, 64);
+  const quantity = Number(raw.quantity);
+  const unitPrice = Number(raw.unitPrice);
+
+  if (!productId) return null;
+  if (!Number.isFinite(quantity) || quantity <= 0) return null;
+  if (!Number.isFinite(unitPrice) || unitPrice <= 0) return null;
+
+  const selectedColor =
+    sanitizeText(typeof raw.selectedColor === 'string' ? raw.selectedColor : 'قياسي', 60) ||
+    'قياسي';
+  const selectedCapacity =
+    sanitizeText(typeof raw.selectedCapacity === 'string' ? raw.selectedCapacity : 'قياسي', 60) ||
+    'قياسي';
+
+  return {
+    key: sanitizeText(
+      typeof raw.key === 'string'
+        ? raw.key
+        : `${productId}__${selectedColor}__${selectedCapacity}`,
+      180
+    ),
+    productId,
+    name: sanitizeText(typeof raw.name === 'string' ? raw.name : productId, 120),
+    brand: sanitizeText(typeof raw.brand === 'string' ? raw.brand : 'تيك لين', 60),
+    unitPrice: Math.max(1, Math.round(unitPrice)),
+    quantity: Math.round(quantity),
+    selectedColor,
+    selectedCapacity,
+    image: typeof raw.image === 'string' ? sanitizeImageUrl(raw.image) : undefined,
+    svgType:
+      typeof raw.svgType === 'string' &&
+      VALID_SVG_TYPES.has(raw.svgType as HardwareSvgType)
+        ? (raw.svgType as HardwareSvgType)
+        : undefined,
+  };
+}
+
+function validateOrderRecord(raw: unknown): Order | null {
+  if (!isPlainObject(raw)) return null;
+  if (typeof raw.id !== 'string' || !Array.isArray(raw.items)) return null;
+
+  const id = sanitizeText(raw.id, 32);
+  if (!id) return null;
+
+  const paymentMethod = raw.paymentMethod === 'Card' ? 'Card' : 'Apple Pay';
+  const subtotal = Number(raw.subtotal);
+  const discount = Number(raw.discount);
+  const total = Number(raw.total);
+  if (
+    !Number.isFinite(subtotal) ||
+    subtotal < 0 ||
+    !Number.isFinite(discount) ||
+    discount < 0 ||
+    !Number.isFinite(total) ||
+    total < 0
+  ) {
+    return null;
+  }
+
+  const items = raw.items
+    .map((item) => {
+      if (!isPlainObject(item) || typeof item.productId !== 'string') return null;
+      const productId = sanitizeText(item.productId, 64);
+      const name = sanitizeText(typeof item.name === 'string' ? item.name : productId, 120);
+      const variant = sanitizeText(typeof item.variant === 'string' ? item.variant : 'قياسي', 120);
+      const quantity = Number(item.quantity);
+      const unitPrice = Number(item.unitPrice);
+      if (
+        !productId ||
+        !name ||
+        !Number.isFinite(quantity) ||
+        quantity < 1 ||
+        !Number.isFinite(unitPrice) ||
+        unitPrice < 0
+      ) {
+        return null;
+      }
+      return {
+        productId,
+        name,
+        variant: variant || 'قياسي',
+        quantity: Math.round(quantity),
+        unitPrice: Math.round(unitPrice),
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+
+  if (items.length === 0) return null;
+
+  const promoCode =
+    typeof raw.promoCode === 'string' && sanitizePromoCodeInput(raw.promoCode)
+      ? sanitizePromoCodeInput(raw.promoCode)
+      : null;
+
+  return {
+    id,
+    createdAt:
+      sanitizeText(
+        typeof raw.createdAt === 'string' ? raw.createdAt : formatTodayDate(),
+        40
+      ) || formatTodayDate(),
+    status: normalizeOrderStatus(raw.status),
+    paymentMethod,
+    customerName: sanitizeText(
+      typeof raw.customerName === 'string' ? raw.customerName : 'علي المنصور',
+      80
+    ),
+    promoCode,
+    subtotal: Math.round(subtotal),
+    discount: Math.round(discount),
+    total: Math.round(total),
+    items,
+  };
+}
+
 async function sha256Hex(input: string): Promise<string> {
   if (!globalThis.crypto?.subtle) {
-    throw new Error('Web Crypto API is unavailable in this browser context.');
+    throw new Error('واجهة التشفير غير مدعومة في هذا المتصفح.');
   }
   const encoded = new TextEncoder().encode(input);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
@@ -303,17 +637,35 @@ export interface StoreService {
 }
 
 /**
- * Creates a clean data access layer isolated from UI components.
- * Currently backed by localStorage (or an injected StorageLike adapter for tests)
- * and structured so methods map 1:1 to future Supabase table queries/mutations.
+ * Isolated data access layer backed by localStorage (or an injected StorageLike
+ * adapter for tests) with strict schema validation and sanitization on all reads/writes.
  */
 export function createStoreService(storage: StorageLike = getDefaultStorage()): StoreService {
-  const readJson = <T,>(key: string, fallback: T): T => {
+  const readValidatedJson = <T,>(
+    key: string,
+    fallback: T,
+    validate: (parsed: unknown) => T | null
+  ): T => {
     try {
       const raw = storage.getItem(key);
-      if (!raw) return fallback;
-      return JSON.parse(raw) as T;
+      if (raw === null || raw === '') return fallback;
+      const parsed: unknown = JSON.parse(raw);
+      const validated = validate(parsed);
+      if (validated === null) {
+        try {
+          storage.removeItem(key);
+        } catch {
+          // Ignore storage cleanup errors
+        }
+        return fallback;
+      }
+      return validated;
     } catch {
+      try {
+        storage.removeItem(key);
+      } catch {
+        // Ignore storage cleanup errors
+      }
       return fallback;
     }
   };
@@ -326,44 +678,62 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     }
   };
 
-  const getProducts = (): Product[] => {
-    const stored = readJson<Product[] | null>(STORAGE_KEYS.PRODUCTS, null);
-    if (!stored || !Array.isArray(stored) || stored.length === 0) {
-      return SEED_PRODUCTS;
-    }
-    return stored;
-  };
+  const getProducts = (): Product[] =>
+    readValidatedJson<Product[]>(STORAGE_KEYS.PRODUCTS, SEED_PRODUCTS, (parsed) => {
+      if (!Array.isArray(parsed) || parsed.length === 0) return null;
+      const valid = parsed
+        .map(validateProductRecord)
+        .filter((p): p is Product => Boolean(p));
+      return valid.length > 0 ? valid : null;
+    });
 
   const saveProducts = (products: Product[]): void => {
-    writeJson(STORAGE_KEYS.PRODUCTS, products);
+    const valid = products
+      .map(validateProductRecord)
+      .filter((p): p is Product => Boolean(p));
+    writeJson(STORAGE_KEYS.PRODUCTS, valid);
   };
 
   const addProduct = (input: NewProductInput): Product[] => {
     const current = getProducts();
-    const safeImage = sanitizeImageUrl(input.image);
-    const colorFamily: ColorFamily = input.colorFamily ?? 'Black';
-    const colorName = input.colorName?.trim() || 'Obsidian Black';
-    const capacity = input.capacity?.trim() || 'Standard';
-    const parsedPrice = Number.isFinite(input.price) ? Math.max(1, Number(input.price)) : 99;
-    const parsedStock = Number.isFinite(input.stock) ? Math.max(0, Math.round(input.stock)) : 10;
+    const safeName = sanitizeText(input.name, 120) || 'منتج إلكتروني';
+    const safeBrand = sanitizeText(input.brand || 'تيك لين', 60) || 'تيك لين';
+    const safeImage = validateAdminImageUrl(input.image);
+    const colorFamily: ColorFamily = VALID_COLOR_FAMILIES.has(
+      input.colorFamily as ColorFamily
+    )
+      ? (input.colorFamily as ColorFamily)
+      : 'أسود';
+    const colorName =
+      sanitizeText(input.colorName ?? '', 60) || 'أسود أوبسيديان';
+    const capacity = sanitizeText(input.capacity ?? '', 40) || 'قياسي';
+    const parsedPrice = Number.isFinite(input.price)
+      ? Math.max(1000, Math.round(input.price))
+      : 50000;
+    const parsedStock = Number.isFinite(input.stock)
+      ? Math.max(0, Math.round(input.stock))
+      : 10;
     const parsedRating = Number.isFinite(input.rating)
       ? Math.min(5, Math.max(1, Number(input.rating)))
       : 4.8;
+    const safeDescription =
+      sanitizeText(input.description ?? '', 500) ||
+      `${safeName} مصمم لأداء يومي موثوق ومشمول بضمان تيك لين الرسمي.`;
 
     const newProduct: Product = {
-      id: slugifyProductId(input.name),
-      name: input.name.trim(),
-      brand: (input.brand || 'TechLane').trim(),
-      category: input.category,
-      price: Number(parsedPrice.toFixed(2)),
+      id: slugifyProductId(safeName),
+      name: safeName,
+      brand: safeBrand,
+      category: VALID_PRODUCT_CATEGORIES.has(input.category)
+        ? input.category
+        : 'إكسسوارات',
+      price: Math.max(1, Math.round(parsedPrice)),
       rating: Number(parsedRating.toFixed(1)),
       reviewCount: 1,
       stock: parsedStock,
       image: safeImage,
       svgType: safeImage ? undefined : defaultSvgForCategory(input.category),
-      description:
-        input.description?.trim() ||
-        `${input.name.trim()} engineered for reliable daily tech performance and backed by official TechLane warranty.`,
+      description: safeDescription,
       colors: [
         {
           name: colorName,
@@ -373,16 +743,22 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
       ],
       capacities: [capacity],
       specs: {
-        processorOrDriver: input.specs.processorOrDriver.trim() || 'Next-Gen Architecture',
-        memoryOrBattery: input.specs.memoryOrBattery.trim() || 'All-Day Efficiency',
-        storageOrOutput: input.specs.storageOrOutput.trim() || capacity,
-        warranty: input.specs.warranty.trim() || '1-Year TechLane Care',
+        processorOrDriver:
+          sanitizeText(input.specs.processorOrDriver, 120) ||
+          'معمارية معالجة حديثة',
+        memoryOrBattery:
+          sanitizeText(input.specs.memoryOrBattery, 120) ||
+          'كفاءة طاقة طوال اليوم',
+        storageOrOutput:
+          sanitizeText(input.specs.storageOrOutput, 120) || capacity,
+        warranty:
+          sanitizeText(input.specs.warranty, 120) || 'ضمان تيك لين لمدة سنة',
       },
       review: {
-        author: 'TechLane Lab',
-        badge: 'Store Curated Hardware',
+        author: 'مختبر تيك لين',
+        badge: 'منتج مختار من المتجر',
         rating: parsedRating,
-        comment: 'Benchmarked and verified by the TechLane merchandising team.',
+        comment: 'تم الفحص والاعتماد من قبل فريق الجودة في تيك لين.',
       },
       featured: true,
     };
@@ -394,16 +770,51 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
 
   const updateProduct = (
     productId: string,
-    patch: Partial<Pick<Product, 'name' | 'price' | 'stock' | 'rating' | 'category' | 'brand' | 'image' | 'featured'>>
+    patch: Partial<
+      Pick<
+        Product,
+        | 'name'
+        | 'price'
+        | 'stock'
+        | 'rating'
+        | 'category'
+        | 'brand'
+        | 'image'
+        | 'featured'
+      >
+    >
   ): Product[] => {
     const next = getProducts().map((product) => {
       if (product.id !== productId) return product;
+      const nextName =
+        patch.name !== undefined
+          ? sanitizeText(patch.name, 120) || product.name
+          : product.name;
+      const nextBrand =
+        patch.brand !== undefined
+          ? sanitizeText(patch.brand, 60) || product.brand
+          : product.brand;
+      const nextImage =
+        patch.image !== undefined
+          ? validateAdminImageUrl(patch.image)
+          : product.image;
+      const nextCategory =
+        patch.category !== undefined &&
+        VALID_PRODUCT_CATEGORIES.has(patch.category)
+          ? patch.category
+          : product.category;
+
       return {
         ...product,
-        ...patch,
+        name: nextName,
+        brand: nextBrand,
+        category: nextCategory,
+        image: nextImage,
+        featured:
+          patch.featured !== undefined ? Boolean(patch.featured) : product.featured,
         price:
           patch.price !== undefined && Number.isFinite(patch.price)
-            ? Math.max(0.01, Number(Number(patch.price).toFixed(2)))
+            ? Math.max(1, Math.round(patch.price))
             : product.price,
         stock:
           patch.stock !== undefined && Number.isFinite(patch.stock)
@@ -425,16 +836,23 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     return next;
   };
 
-  const getPromoCodes = (): PromoCode[] => {
-    const stored = readJson<PromoCode[] | null>(STORAGE_KEYS.PROMO_CODES, null);
-    if (!stored || !Array.isArray(stored)) {
-      return SEED_PROMO_CODES;
-    }
-    return stored;
-  };
+  const getPromoCodes = (): PromoCode[] =>
+    readValidatedJson<PromoCode[]>(
+      STORAGE_KEYS.PROMO_CODES,
+      SEED_PROMO_CODES,
+      (parsed) => {
+        if (!Array.isArray(parsed)) return null;
+        return parsed
+          .map(validatePromoRecord)
+          .filter((p): p is PromoCode => Boolean(p));
+      }
+    );
 
   const savePromoCodes = (promoCodes: PromoCode[]): void => {
-    writeJson(STORAGE_KEYS.PROMO_CODES, promoCodes);
+    const valid = promoCodes
+      .map(validatePromoRecord)
+      .filter((p): p is PromoCode => Boolean(p));
+    writeJson(STORAGE_KEYS.PROMO_CODES, valid);
   };
 
   const createPromoCode = (input: {
@@ -444,23 +862,25 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     active?: boolean;
   }): { promoCodes: PromoCode[]; error?: string } => {
     const current = getPromoCodes();
-    const normalized = input.code.trim().toUpperCase().replace(/\s+/g, '');
+    const normalized = sanitizePromoCodeInput(input.code);
     if (!normalized || normalized.length < 3) {
       return {
         promoCodes: current,
-        error: 'Promo code must be at least 3 characters.',
+        error: 'كود الخصم يجب أن يتكون من 3 أحرف أو أرقام إنجليزية على الأقل.',
       };
     }
     if (current.some((p) => p.code === normalized)) {
       return {
         promoCodes: current,
-        error: `Promo code "${normalized}" already exists.`,
+        error: `كود الخصم "${normalized}" موجود مسبقاً.`,
       };
     }
     const pct = Math.min(90, Math.max(1, Math.round(input.discountPercent)));
+    const safeLabel =
+      sanitizeText(input.label ?? '', 80) || `خصم ${pct}% على المتجر`;
     const newPromo: PromoCode = {
       code: normalized,
-      label: input.label?.trim() || `${pct}% OFF Storewide`,
+      label: safeLabel,
       discountRate: Number((pct / 100).toFixed(2)),
       active: input.active ?? true,
       createdAt: formatTodayDate(),
@@ -471,7 +891,7 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
   };
 
   const togglePromoCode = (code: string): PromoCode[] => {
-    const normalized = code.trim().toUpperCase();
+    const normalized = sanitizePromoCodeInput(code);
     const next = getPromoCodes().map((p) =>
       p.code === normalized ? { ...p, active: !p.active } : p
     );
@@ -480,56 +900,111 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
   };
 
   const deletePromoCode = (code: string): PromoCode[] => {
-    const normalized = code.trim().toUpperCase();
+    const normalized = sanitizePromoCodeInput(code);
     const next = getPromoCodes().filter((p) => p.code !== normalized);
     savePromoCodes(next);
     return next;
   };
 
-  const getOrders = (): Order[] => {
-    const stored = readJson<Order[] | null>(STORAGE_KEYS.ORDERS, null);
-    if (!stored || !Array.isArray(stored)) {
-      return SEED_ORDERS;
-    }
-    return stored.map((order) => ({
-      ...order,
-      status: normalizeOrderStatus(order.status),
-    }));
-  };
+  const getOrders = (): Order[] =>
+    readValidatedJson<Order[]>(STORAGE_KEYS.ORDERS, SEED_ORDERS, (parsed) => {
+      if (!Array.isArray(parsed)) return null;
+      return parsed
+        .map(validateOrderRecord)
+        .filter((o): o is Order => Boolean(o));
+    });
 
   const saveOrders = (orders: Order[]): void => {
-    writeJson(STORAGE_KEYS.ORDERS, orders);
+    const valid = orders
+      .map(validateOrderRecord)
+      .filter((o): o is Order => Boolean(o));
+    writeJson(STORAGE_KEYS.ORDERS, valid);
   };
 
   const createOrder = (order: Order): Order[] => {
-    const next = [order, ...getOrders()];
+    const validated = validateOrderRecord(order);
+    if (!validated) return getOrders();
+    const next = [validated, ...getOrders()];
     saveOrders(next);
     return next;
   };
 
   const updateOrderStatus = (orderId: string, status: OrderStatus): Order[] => {
+    const safeStatus = normalizeOrderStatus(status);
     const next = getOrders().map((order) =>
-      order.id === orderId ? { ...order, status } : order
+      order.id === orderId ? { ...order, status: safeStatus } : order
     );
     saveOrders(next);
     return next;
   };
 
-  const getCart = (): CartItem[] => readJson<CartItem[]>(STORAGE_KEYS.CART, SEED_CART);
-  const saveCart = (cart: CartItem[]): void => writeJson(STORAGE_KEYS.CART, cart);
+  const getCart = (): CartItem[] => {
+    const products = getProducts();
+    const stored = readValidatedJson<CartItem[]>(
+      STORAGE_KEYS.CART,
+      SEED_CART,
+      (parsed) => {
+        if (!Array.isArray(parsed)) return null;
+        return parsed
+          .map(validateCartItemRecord)
+          .filter((item): item is CartItem => Boolean(item));
+      }
+    );
+    return reconcileCartWithCatalog(stored, products);
+  };
+
+  const saveCart = (cart: CartItem[]): void => {
+    const valid = cart
+      .map(validateCartItemRecord)
+      .filter((item): item is CartItem => Boolean(item));
+    writeJson(STORAGE_KEYS.CART, valid);
+  };
 
   const getFavorites = (): string[] =>
-    readJson<string[]>(STORAGE_KEYS.FAVORITES, SEED_FAVORITES);
-  const saveFavorites = (favoriteIds: string[]): void =>
-    writeJson(STORAGE_KEYS.FAVORITES, favoriteIds);
+    readValidatedJson<string[]>(
+      STORAGE_KEYS.FAVORITES,
+      SEED_FAVORITES,
+      (parsed) => {
+        if (!Array.isArray(parsed)) return null;
+        return parsed
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => sanitizeText(id, 64))
+          .filter(Boolean);
+      }
+    );
+
+  const saveFavorites = (favoriteIds: string[]): void => {
+    const valid = favoriteIds
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => sanitizeText(id, 64))
+      .filter(Boolean);
+    writeJson(STORAGE_KEYS.FAVORITES, valid);
+  };
 
   const getAppliedPromo = (): string | null =>
-    readJson<string | null>(STORAGE_KEYS.APPLIED_PROMO, null);
-  const saveAppliedPromo = (code: string | null): void =>
-    writeJson(STORAGE_KEYS.APPLIED_PROMO, code);
+    readValidatedJson<string | null>(
+      STORAGE_KEYS.APPLIED_PROMO,
+      null,
+      (parsed) => {
+        if (parsed === null) return null;
+        if (typeof parsed !== 'string') return null;
+        const normalized = sanitizePromoCodeInput(parsed);
+        return normalized || null;
+      }
+    );
 
-  const getDarkMode = (): boolean => readJson<boolean>(STORAGE_KEYS.DARK, false);
-  const saveDarkMode = (dark: boolean): void => writeJson(STORAGE_KEYS.DARK, dark);
+  const saveAppliedPromo = (code: string | null): void => {
+    const normalized = code ? sanitizePromoCodeInput(code) : null;
+    writeJson(STORAGE_KEYS.APPLIED_PROMO, normalized || null);
+  };
+
+  const getDarkMode = (): boolean =>
+    readValidatedJson<boolean>(STORAGE_KEYS.DARK, false, (parsed) =>
+      typeof parsed === 'boolean' ? parsed : null
+    );
+
+  const saveDarkMode = (dark: boolean): void =>
+    writeJson(STORAGE_KEYS.DARK, Boolean(dark));
 
   const hasAdminPin = (): boolean => {
     try {
@@ -545,15 +1020,15 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     confirmPin: string
   ): Promise<{ ok: boolean; error?: string }> => {
     if (hasAdminPin()) {
-      return { ok: false, error: 'An Admin PIN is already configured.' };
+      return { ok: false, error: 'تم إعداد رمز مرور الإدارة مسبقاً.' };
     }
     const normalized = pin.trim();
     const normalizedConfirm = confirmPin.trim();
     if (normalized.length < 4) {
-      return { ok: false, error: 'PIN must be at least 4 characters.' };
+      return { ok: false, error: 'يجب أن يتكون الرمز من 4 خانات على الأقل.' };
     }
     if (normalized !== normalizedConfirm) {
-      return { ok: false, error: 'PIN and confirmation PIN do not match.' };
+      return { ok: false, error: 'الرمز وتأكيد الرمز غير متطابقين.' };
     }
     try {
       const pinHash = await hashPinWithSalt(normalized);
@@ -561,7 +1036,7 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
       writeJson(STORAGE_KEYS.ADMIN_UNLOCKED, true);
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Unable to securely hash PIN in this browser.' };
+      return { ok: false, error: 'تعذر تشفير الرمز السري في هذا المتصفح.' };
     }
   };
 
@@ -583,37 +1058,40 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     confirmPin: string
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!hasAdminPin()) {
-      return { ok: false, error: 'No existing Admin PIN found.' };
+      return { ok: false, error: 'لا يوجد رمز إدارة حالي.' };
     }
     const isCurrentValid = await verifyAdminPin(currentPin);
     if (!isCurrentValid) {
-      return { ok: false, error: 'Current PIN is incorrect.' };
+      return { ok: false, error: 'الرمز الحالي غير صحيح.' };
     }
     const normalizedNew = newPin.trim();
     const normalizedConfirm = confirmPin.trim();
     if (normalizedNew.length < 4) {
-      return { ok: false, error: 'New PIN must be at least 4 characters.' };
+      return { ok: false, error: 'الرمز الجديد يجب أن يكون 4 خانات على الأقل.' };
     }
     if (normalizedNew !== normalizedConfirm) {
-      return { ok: false, error: 'New PIN and confirmation do not match.' };
+      return { ok: false, error: 'الرمز الجديد وتأكيده غير متطابقين.' };
     }
     if (normalizedNew === currentPin.trim()) {
-      return { ok: false, error: 'New PIN must differ from your current PIN.' };
+      return { ok: false, error: 'الرمز الجديد يجب أن يختلف عن الرمز الحالي.' };
     }
     try {
       const nextHash = await hashPinWithSalt(normalizedNew);
       storage.setItem(STORAGE_KEYS.ADMIN_PIN_HASH, nextHash);
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Unable to securely hash new PIN.' };
+      return { ok: false, error: 'تعذر تشفير الرمز الجديد.' };
     }
   };
 
   const isAdminUnlocked = (): boolean =>
-    hasAdminPin() && readJson<boolean>(STORAGE_KEYS.ADMIN_UNLOCKED, false);
+    hasAdminPin() &&
+    readValidatedJson<boolean>(STORAGE_KEYS.ADMIN_UNLOCKED, false, (parsed) =>
+      typeof parsed === 'boolean' ? parsed : null
+    );
 
   const setAdminUnlocked = (unlocked: boolean): void =>
-    writeJson(STORAGE_KEYS.ADMIN_UNLOCKED, unlocked && hasAdminPin());
+    writeJson(STORAGE_KEYS.ADMIN_UNLOCKED, Boolean(unlocked) && hasAdminPin());
 
   const resetAllData = () => {
     saveProducts(SEED_PRODUCTS);

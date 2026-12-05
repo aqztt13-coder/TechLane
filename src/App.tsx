@@ -28,8 +28,10 @@ import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { ProfileView } from './components/ProfileView';
 import { CATEGORIES } from './data/catalog';
+import { useMobileKeyboard } from './hooks/useMobileKeyboard';
 import { usePWA } from './hooks/usePWA';
 import { storeService } from './services/storeService';
+import { scrollFocusedFieldIntoView } from './utils/keyboard';
 import type {
   ActiveTab,
   CartItem,
@@ -47,25 +49,33 @@ import {
   calculateCartTotals,
   countActiveFilters,
   filterAndSortProducts,
-  formatCurrency,
+  formatIQD,
+  reconcileCartWithCatalog,
   updateCartItemQuantity,
 } from './utils/storeLogic';
+import { sanitizeSearchQuery, sanitizeText } from './utils/security';
+
+const ORDER_STATUS_AR: Record<OrderStatus, string> = {
+  Processing: 'قيد التجهيز',
+  Shipped: 'تم الشحن',
+  Delivered: 'تم التوصيل',
+};
 
 function getCategoryIcon(category: Category) {
   switch (category) {
-    case 'Smartphones':
+    case 'هواتف ذكية':
       return Smartphone;
-    case 'Laptops':
+    case 'لابتوبات':
       return Laptop;
-    case 'Audio & Headphones':
+    case 'سماعات وصوتيات':
       return Headphones;
-    case 'Smartwatches':
+    case 'ساعات ذكية':
       return Watch;
-    case 'Gaming':
+    case 'ألعاب':
       return Gamepad2;
-    case 'Accessories':
+    case 'إكسسوارات':
       return Usb;
-    case 'All Tech':
+    case 'الكل':
     default:
       return Sparkles;
   }
@@ -102,6 +112,7 @@ export default function App() {
 
   const catalogRef = useRef<HTMLElement | null>(null);
   const pwa = usePWA();
+  const isKeyboardVisible = useMobileKeyboard();
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -141,8 +152,8 @@ export default function App() {
   );
 
   const cartTotals = useMemo(
-    () => calculateCartTotals(cart, promoCode, promoCodes),
-    [cart, promoCode, promoCodes]
+    () => calculateCartTotals(cart, promoCode, promoCodes, products),
+    [cart, promoCode, promoCodes, products]
   );
 
   const handleToggleFavorite = (productId: string) => {
@@ -151,7 +162,7 @@ export default function App() {
       const next = exists
         ? prev.filter((id) => id !== productId)
         : [...prev, productId];
-      showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
+      showToast(exists ? 'تمت الإزالة من المفضلة' : 'تمت الإضافة إلى المفضلة');
       return next;
     });
   };
@@ -161,38 +172,60 @@ export default function App() {
     color: string,
     capacity: string
   ) => {
-    if (product.stock <= 0) {
-      showToast(`${product.name} is currently out of stock`);
+    const canonicalProduct =
+      products.find((p) => p.id === product.id) ?? product;
+    if (canonicalProduct.stock <= 0) {
+      showToast(`${canonicalProduct.name} نفذ من المخزون حالياً`);
       return;
     }
-    setCart((prev) => addOrIncrementCartItem(prev, product, color, capacity, 1));
+    setCart((prev) =>
+      addOrIncrementCartItem(prev, canonicalProduct, color, capacity, 1)
+    );
     setSelectedProduct(null);
-    showToast(`Added ${product.name} to cart`);
+    showToast(`تمت إضافة ${canonicalProduct.name} إلى السلة`);
   };
 
   const handleUpdateQty = (key: string, delta: number) => {
-    setCart((prev) => updateCartItemQuantity(prev, key, delta));
+    setCart((prev) => {
+      const target = prev.find((item) => item.key === key);
+      const maxStock = target
+        ? products.find((p) => p.id === target.productId)?.stock
+        : undefined;
+      return updateCartItemQuantity(prev, key, delta, maxStock);
+    });
   };
 
   const handleCheckout = (paymentMethod: 'Apple Pay' | 'Card'): Order | null => {
-    if (cart.length === 0) return null;
-    const totals = calculateCartTotals(cart, promoCode, promoCodes);
+    const canonicalProducts = storeService.getProducts();
+    const canonicalPromos = storeService.getPromoCodes();
+    const verifiedCart = reconcileCartWithCatalog(cart, canonicalProducts);
+    if (verifiedCart.length === 0) {
+      setCart([]);
+      return null;
+    }
+
+    const totals = calculateCartTotals(
+      verifiedCart,
+      promoCode,
+      canonicalPromos,
+      canonicalProducts
+    );
     const orderNumber = `TL-${Math.floor(1000 + Math.random() * 9000)}`;
     const newOrder: Order = {
       id: orderNumber,
-      createdAt: new Date().toLocaleDateString('en-US', {
-        month: 'short',
+      createdAt: new Date().toLocaleDateString('ar-IQ', {
         day: '2-digit',
+        month: 'long',
         year: 'numeric',
       }),
       status: 'Processing',
       paymentMethod,
-      customerName: 'Alex Mercer',
+      customerName: sanitizeText('علي المنصور', 80),
       promoCode: totals.discount > 0 ? promoCode : null,
       subtotal: totals.subtotal,
       discount: totals.discount,
       total: totals.total,
-      items: cart.map((item) => ({
+      items: verifiedCart.map((item) => ({
         productId: item.productId,
         name: item.name,
         variant: `${item.selectedColor} · ${item.selectedCapacity}`,
@@ -224,14 +257,14 @@ export default function App() {
     }
     setCart(nextCart);
     setCartOpen(true);
-    showToast(`Added items from #${order.id} to cart`);
+    showToast(`تمت إضافة منتجات الطلب #${order.id} إلى السلة`);
   };
 
   const handleTriggerInstall = async () => {
     if (pwa.isInstallable) {
       const outcome = await pwa.install();
       if (outcome === 'accepted') {
-        showToast('TechLane installed successfully');
+        showToast('تم تثبيت تطبيق تيك لين بنجاح');
       }
     } else {
       setInstallModalOpen(true);
@@ -247,9 +280,9 @@ export default function App() {
       if (activePromo) {
         setPromoCode(activePromo.code);
         showToast(
-          `Promo code ${activePromo.code} (${Math.round(
+          `تم تطبيق كود ${activePromo.code} (خصم ${Math.round(
             activePromo.discountRate * 100
-          )}% OFF) applied to cart`
+          )}%) على السلة`
         );
       }
     }
@@ -265,7 +298,7 @@ export default function App() {
     setOrders(reset.orders);
     setPromoCode(reset.appliedPromo);
     setFilters(DEFAULT_FILTERS);
-    showToast('Demo store data restored');
+    showToast('تمت استعادة بيانات المتجر الافتراضية');
   };
 
   // Admin Handlers via storeService
@@ -277,7 +310,7 @@ export default function App() {
     if (res.ok) {
       setHasAdminPin(true);
       setAdminUnlocked(true);
-      showToast('Admin PIN created and dashboard unlocked');
+      showToast('تم إنشاء رمز لوحة الإدارة وفتحها بنجاح');
     }
     return res;
   };
@@ -287,7 +320,7 @@ export default function App() {
     if (valid) {
       storeService.setAdminUnlocked(true);
       setAdminUnlocked(true);
-      showToast('Admin Dashboard unlocked');
+      showToast('تم فتح لوحة الإدارة');
     }
     return valid;
   };
@@ -299,7 +332,7 @@ export default function App() {
   ): Promise<{ ok: boolean; error?: string }> => {
     const res = await storeService.changeAdminPin(currentPin, newPin, confirmPin);
     if (res.ok) {
-      showToast('Admin PIN updated securely');
+      showToast('تم تحديث رمز لوحة الإدارة بنجاح');
     }
     return res;
   };
@@ -307,13 +340,13 @@ export default function App() {
   const handleLockAdmin = () => {
     storeService.setAdminUnlocked(false);
     setAdminUnlocked(false);
-    showToast('Admin Dashboard locked');
+    showToast('تم قفل لوحة الإدارة');
   };
 
   const handleAddProduct = (input: NewProductInput) => {
     const next = storeService.addProduct(input);
     setProducts(next);
-    showToast(`Added "${input.name}" to catalog`);
+    showToast(`تمت إضافة "${input.name}" إلى المتجر`);
   };
 
   const handleUpdateProduct = (
@@ -326,7 +359,7 @@ export default function App() {
       setCart((prev) =>
         prev.map((item) =>
           item.productId === productId
-            ? { ...item, unitPrice: patch.price! }
+            ? { ...item, unitPrice: Math.max(1, Math.round(patch.price!)) }
             : item
         )
       );
@@ -343,7 +376,7 @@ export default function App() {
       setSelectedProduct(null);
     }
     if (target) {
-      showToast(`Deleted "${target.name}"`);
+      showToast(`تم حذف "${target.name}"`);
     }
   };
 
@@ -355,7 +388,7 @@ export default function App() {
     const res = storeService.createPromoCode(input);
     setPromoCodes(res.promoCodes);
     if (!res.error) {
-      showToast(`Created promo code ${input.code.trim().toUpperCase()}`);
+      showToast(`تم إنشاء كود الخصم ${input.code.trim().toUpperCase()}`);
     }
     return { error: res.error };
   };
@@ -369,8 +402,8 @@ export default function App() {
     }
     showToast(
       toggled
-        ? `${toggled.code} ${toggled.active ? 'activated' : 'paused'}`
-        : 'Promo code updated'
+        ? `${toggled.code}: ${toggled.active ? 'مفعّل الآن' : 'تم إيقافه مؤقتاً'}`
+        : 'تم تحديث كود الخصم'
     );
   };
 
@@ -380,29 +413,34 @@ export default function App() {
     if (promoCode === code.toUpperCase()) {
       setPromoCode(null);
     }
-    showToast(`Deleted promo code ${code}`);
+    showToast(`تم حذف كود الخصم ${code}`);
   };
 
   const handleUpdateOrderStatus = (orderId: string, status: OrderStatus) => {
     const next = storeService.updateOrderStatus(orderId, status);
     setOrders(next);
-    showToast(`Order #${orderId} marked as ${status}`);
+    showToast(`تم تحديث حالة الطلب #${orderId} إلى ${ORDER_STATUS_AR[status]}`);
   };
 
   const isFiltered =
-    filters.category !== 'All Tech' ||
+    filters.category !== 'الكل' ||
     filters.searchQuery.trim().length > 0 ||
     activeFilterCount > 0;
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#F8FAFC] dark:bg-slate-950 text-[#191C1E] dark:text-slate-100 transition-colors">
-      {/* Desktop Header (>= 1024px) sits full-bleed sticky while inner content stays aligned to 1440px */}
+      {/* Desktop Header (>= 1024px) */}
       <div className="hidden lg:block">
         <Header
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           searchQuery={filters.searchQuery}
-          onSearchChange={(q) => setFilters((prev) => ({ ...prev, searchQuery: q }))}
+          onSearchChange={(q) =>
+            setFilters((prev) => ({
+              ...prev,
+              searchQuery: sanitizeSearchQuery(q),
+            }))
+          }
           onOpenFilter={() => setFilterOpen(true)}
           activeFilterCount={activeFilterCount}
           cartCount={cartTotals.itemCount}
@@ -416,14 +454,23 @@ export default function App() {
       </div>
 
       {/* Main Fluid Responsive Container */}
-      <div className="min-h-[100dvh] lg:min-h-[calc(100dvh-72px)] w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 overflow-x-hidden pb-36 lg:pb-12 flex flex-col">
+      <div
+        className={`min-h-[100dvh] lg:min-h-[calc(100dvh-72px)] w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 overflow-x-hidden ${
+          isKeyboardVisible ? 'pb-8' : 'pb-36'
+        } lg:pb-12 flex flex-col`}
+      >
         {/* Mobile Header (< 1024px) */}
         <div className="lg:hidden">
           <Header
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             searchQuery={filters.searchQuery}
-            onSearchChange={(q) => setFilters((prev) => ({ ...prev, searchQuery: q }))}
+            onSearchChange={(q) =>
+              setFilters((prev) => ({
+                ...prev,
+                searchQuery: sanitizeSearchQuery(q),
+              }))
+            }
             onOpenFilter={() => setFilterOpen(true)}
             activeFilterCount={activeFilterCount}
             cartCount={cartTotals.itemCount}
@@ -440,18 +487,22 @@ export default function App() {
           {activeTab === 'home' && (
             <>
               {/* Mobile Search Input + Square Royal Blue Filter Button (< 1024px) */}
-              <section aria-label="Product search" className="lg:hidden flex items-center gap-2.5">
+              <section aria-label="البحث عن المنتجات" className="lg:hidden flex items-center gap-2.5">
                 <div className="flex-1 flex items-center gap-2 bg-white dark:bg-slate-900 rounded-full px-4 py-3 shadow-sm border border-[#E0E3E6] dark:border-slate-800 focus-within:border-[#2563EB]">
                   <Search className="w-4 h-4 text-[#5B5F61] dark:text-slate-400 shrink-0" aria-hidden="true" />
                   <input
                     type="search"
                     value={filters.searchQuery}
                     onChange={(e) =>
-                      setFilters((prev) => ({ ...prev, searchQuery: e.target.value }))
+                      setFilters((prev) => ({
+                        ...prev,
+                        searchQuery: sanitizeSearchQuery(e.target.value),
+                      }))
                     }
-                    aria-label="Search tech gear"
-                    placeholder="What's on your tech list?"
-                    className="w-full bg-transparent border-0 p-0 text-sm text-[#191C1E] dark:text-slate-100 placeholder:text-[#5B5F61] dark:placeholder:text-slate-400 focus:outline-none"
+                    onFocus={(e) => scrollFocusedFieldIntoView(e.currentTarget)}
+                    aria-label="ابحث عن منتج إلكتروني"
+                    placeholder="ابحث عن منتج إلكتروني..."
+                    className="w-full bg-transparent border-0 p-0 text-base sm:text-sm text-[#191C1E] dark:text-slate-100 placeholder:text-[#5B5F61] dark:placeholder:text-slate-400 focus:outline-none"
                   />
                   {filters.searchQuery && (
                     <button
@@ -459,7 +510,7 @@ export default function App() {
                       onClick={() =>
                         setFilters((prev) => ({ ...prev, searchQuery: '' }))
                       }
-                      aria-label="Clear search"
+                      aria-label="مسح البحث"
                       className="text-[#5B5F61] dark:text-slate-400"
                     >
                       <X className="w-4 h-4" />
@@ -470,12 +521,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setFilterOpen(true)}
-                  aria-label="Filter products"
+                  aria-label="تصفية المنتجات"
                   className="relative inline-flex items-center justify-center w-12 h-12 shrink-0 rounded-xl bg-[#2563EB] text-white shadow-sm hover:bg-[#1D4ED8] active:scale-[0.96] transition-transform"
                 >
                   <SlidersHorizontal className="w-5 h-5" aria-hidden="true" />
                   {activeFilterCount > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FACC15] text-[#231B00] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-1.5 -end-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FACC15] text-[#231B00] text-[10px] font-bold flex items-center justify-center tabular-nums">
                       {activeFilterCount}
                     </span>
                   )}
@@ -484,7 +535,7 @@ export default function App() {
 
               {/* Category Chips */}
               <section
-                aria-label="Tech Categories"
+                aria-label="تصنيفات الإلكترونيات"
                 className="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar"
               >
                 <div className="flex items-center gap-2 sm:gap-2.5 w-max py-1">
@@ -523,9 +574,9 @@ export default function App() {
               {/* Promo Hero Banner */}
               <HeroBanner onShopPromo={handleShopPromo} />
 
-              {/* Quick Filter Bar (Filter, Rating, Price Range, Brand, Storage/Capacity, Color) */}
+              {/* Quick Filter Bar */}
               <section
-                aria-label="Catalog quick filters"
+                aria-label="فلاتر سريعة للمنتجات"
                 className="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar"
               >
                 <div className="flex items-center gap-2 w-max py-0.5">
@@ -545,17 +596,17 @@ export default function App() {
                       aria-hidden="true"
                     />
                     <span>
-                      Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+                      تصفية{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
                     </span>
                   </button>
 
                   {(
                     [
-                      { label: 'Rating', active: filters.minRating > 0 },
-                      { label: 'Price Range', active: filters.priceRange !== 'all' },
-                      { label: 'Brand', active: filters.brands.length > 0 },
-                      { label: 'Storage/Capacity', active: filters.capacities.length > 0 },
-                      { label: 'Color', active: filters.colorFamilies.length > 0 },
+                      { label: 'التقييم', active: filters.minRating > 0 },
+                      { label: 'نطاق السعر', active: filters.priceRange !== 'all' },
+                      { label: 'الماركة', active: filters.brands.length > 0 },
+                      { label: 'السعة / القدرة', active: filters.capacities.length > 0 },
+                      { label: 'اللون', active: filters.colorFamilies.length > 0 },
                     ] as const
                   ).map((chip) => (
                     <button
@@ -579,7 +630,7 @@ export default function App() {
                       onClick={() => setFilters(DEFAULT_FILTERS)}
                       className="px-3 py-2 rounded-full text-xs font-semibold text-[#2563EB] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Clear all
+                      مسح الكل
                     </button>
                   )}
                 </div>
@@ -588,35 +639,34 @@ export default function App() {
               {/* Uniform Product Grid */}
               <section
                 ref={catalogRef}
-                aria-label="Electronics Catalog"
+                aria-label="كتالوج الإلكترونيات"
                 className="flex flex-col gap-4"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display text-xl sm:text-2xl text-[#191C1E] dark:text-white">
-                    {filters.category === 'All Tech'
-                      ? 'Featured Tech Gear'
+                    {filters.category === 'الكل'
+                      ? 'أحدث الأجهزة التقنية'
                       : filters.category}
                   </h2>
                   <span className="text-xs sm:text-sm font-medium text-[#5B5F61] dark:text-slate-400 tabular-nums">
-                    {filteredProducts.length}{' '}
-                    {filteredProducts.length === 1 ? 'item' : 'items'}
+                    {filteredProducts.length} منتج
                   </span>
                 </div>
 
                 {filteredProducts.length === 0 ? (
                   <div className="bg-white dark:bg-slate-900 rounded-2xl p-8 border border-[#E0E3E6] dark:border-slate-800 text-center flex flex-col items-center gap-3">
                     <h3 className="font-display text-xl text-[#191C1E] dark:text-white">
-                      No matching electronics found
+                      لا توجد منتجات مطابقة لبحثك
                     </h3>
                     <p className="text-sm text-[#5B5F61] dark:text-slate-400 max-w-sm">
-                      Try clearing a few filters or searching a different brand or category.
+                      جرّب إزالة بعض الفلاتر أو البحث عن علامة تجارية أو فئة أخرى.
                     </p>
                     <button
                       type="button"
                       onClick={() => setFilters(DEFAULT_FILTERS)}
                       className="mt-1 px-5 py-2.5 rounded-full bg-[#2563EB] text-white text-sm font-bold cursor-pointer"
                     >
-                      Reset Filters
+                      إعادة ضبط الفلاتر
                     </button>
                   </div>
                 ) : (
@@ -689,9 +739,17 @@ export default function App() {
 
       {/* Mobile / Tablet Sticky Floating Royal Blue Cart Bar (< 1024px) */}
       {cartTotals.itemCount > 0 && (
-        <div className="lg:hidden fixed bottom-[76px] left-4 right-4 max-w-md mx-auto z-30">
+        <div
+          aria-hidden={isKeyboardVisible}
+          className={`lg:hidden fixed bottom-[76px] left-4 right-4 max-w-md mx-auto z-30 transition-all duration-200 ${
+            isKeyboardVisible
+              ? 'translate-y-28 opacity-0 pointer-events-none invisible'
+              : 'translate-y-0 opacity-100'
+          }`}
+        >
           <button
             type="button"
+            tabIndex={isKeyboardVisible ? -1 : undefined}
             onClick={() => setCartOpen(true)}
             className="w-full h-11 flex items-center justify-between px-4 rounded-full bg-[#2563EB] text-white shadow-lg shadow-blue-600/25 hover:bg-[#1D4ED8] active:scale-[0.99] transition-transform cursor-pointer"
           >
@@ -699,10 +757,10 @@ export default function App() {
               <span className="px-2 py-0.5 rounded-full bg-white text-[#2563EB] text-xs font-bold tabular-nums">
                 {cartTotals.itemCount}x
               </span>
-              <span className="text-sm font-semibold">View your cart</span>
+              <span className="text-sm font-semibold">عرض السلة</span>
             </div>
-            <span className="text-sm font-bold tabular-nums">
-              {formatCurrency(cartTotals.total)}
+            <span className="text-sm font-bold tabular-nums whitespace-nowrap">
+              {formatIQD(cartTotals.total)}
             </span>
           </button>
         </div>
@@ -710,15 +768,20 @@ export default function App() {
 
       {/* Mobile / Tablet Floating Pill Bottom Navigation (< 1024px) */}
       <nav
-        aria-label="Mobile Primary Navigation"
-        className="lg:hidden fixed bottom-3 left-4 right-4 max-w-md mx-auto z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-full px-6 py-2 shadow-xl border border-[#E0E3E6] dark:border-slate-800 flex items-center justify-between pb-safe"
+        aria-label="التنقل السفلي للجوال"
+        aria-hidden={isKeyboardVisible}
+        className={`lg:hidden fixed bottom-3 left-4 right-4 max-w-md mx-auto z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-full px-6 py-2 shadow-xl border border-[#E0E3E6] dark:border-slate-800 flex items-center justify-between pb-safe transition-all duration-200 ${
+          isKeyboardVisible
+            ? 'translate-y-28 opacity-0 pointer-events-none invisible'
+            : 'translate-y-0 opacity-100'
+        }`}
       >
         {(
           [
-            { id: 'home', label: 'Home', icon: Home },
-            { id: 'orders', label: 'Orders', icon: ReceiptText },
-            { id: 'favorites', label: 'Favorites', icon: Heart },
-            { id: 'profile', label: 'Profile', icon: User },
+            { id: 'home', label: 'الرئيسية', icon: Home },
+            { id: 'orders', label: 'الطلبات', icon: ReceiptText },
+            { id: 'favorites', label: 'المفضلة', icon: Heart },
+            { id: 'profile', label: 'حسابي', icon: User },
           ] as { id: ActiveTab; label: string; icon: typeof Home }[]
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -752,10 +815,10 @@ export default function App() {
       {!pwa.isOnline && (
         <div
           role="status"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1.5 text-xs font-semibold text-white shadow-lg"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1.5 text-xs font-semibold text-white shadow-lg whitespace-nowrap"
         >
           <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Offline Mode — Cached catalog active</span>
+          <span>وضع عدم الاتصال — التصفح من الذاكرة المحلية</span>
         </div>
       )}
 
@@ -764,7 +827,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#191C1E] dark:bg-white text-white dark:text-[#191C1E] text-xs font-semibold shadow-lg whitespace-nowrap"
+          className="fixed top-3 lg:top-auto lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#191C1E] dark:bg-white text-white dark:text-[#191C1E] text-xs font-semibold shadow-lg whitespace-nowrap"
         >
           {toastMessage}
         </div>
@@ -792,6 +855,7 @@ export default function App() {
         open={cartOpen}
         onClose={() => setCartOpen(false)}
         items={cart}
+        products={products}
         promoCode={promoCode}
         promoCodes={promoCodes}
         onUpdateQty={handleUpdateQty}

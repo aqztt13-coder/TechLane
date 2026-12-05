@@ -97,30 +97,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   return (
     <section
-      aria-label="Profile and PWA Settings"
-      className={`flex flex-col gap-5 ${adminUnlocked ? 'max-w-5xl' : 'max-w-3xl'}`}
+      aria-label="حسابي وإعدادات التطبيق"
+      className={`w-full mx-auto flex flex-col gap-5 ${adminUnlocked ? 'max-w-5xl' : 'max-w-3xl'}`}
     >
       <div>
         <h1 className="font-display text-2xl sm:text-3xl text-[#191C1E] dark:text-white">
-          Profile &amp; App Settings
+          حسابي وإعدادات التطبيق
         </h1>
         <p className="text-sm text-[#5B5F61] dark:text-slate-400">
-          Manage appearance, offline catalog cache, app installation, and store administration
+          إدارة المظهر، التخزين المؤقت للتصفح بدون إنترنت، تثبيت التطبيق، ولوحة إدارة المتجر
         </p>
       </div>
 
       {/* Member Card */}
       <article className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-[#E0E3E6] dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#2563EB] to-[#003EA8] text-white font-display text-xl flex items-center justify-center shadow-sm">
-            AM
+          <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#2563EB] to-[#003EA8] text-white font-display text-lg flex items-center justify-center shadow-sm">
+            ع م
           </div>
           <div>
             <h2 className="font-display text-xl text-[#191C1E] dark:text-white">
-              Alex Mercer
+              علي المنصور
             </h2>
             <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-              TechLane Plus · alex.mercer@techlane.io
+              عضو تيك لين بلس · ali.mansour@techlane.iq
             </p>
           </div>
         </div>
@@ -128,7 +128,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="flex items-center gap-6 tabular-nums">
           <div>
             <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
-              Orders
+              الطلبات
             </span>
             <span className="font-display text-xl text-[#191C1E] dark:text-white">
               {ordersCount}
@@ -136,7 +136,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
           <div>
             <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
-              Favorites
+              المفضلة
             </span>
             <span className="font-display text-xl text-[#191C1E] dark:text-white">
               {favoritesCount}
@@ -177,10 +177,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
           <div>
             <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-              Dark Mode
+              الوضع الداكن
             </h3>
             <p className="text-xs text-[#5B5F61] dark:text-slate-400">
-              Switch between crisp Slate Light and OLED Dark themes
+              التبديل بين المظهر الفاتح النقي والمظهر الداكن المريح للعين
             </p>
           </div>
         </div>
@@ -189,7 +189,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           type="button"
           role="switch"
           aria-checked={darkMode}
-          aria-label="Toggle Dark Mode"
+          aria-label="تبديل الوضع الداكن"
           onClick={onToggleDarkMode}
           className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-150 ${
             darkMode ? 'bg-[#2563EB]' : 'bg-[#C4C7CA]'
@@ -197,7 +197,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         >
           <span
             className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition duration-150 ${
-              darkMode ? 'translate-x-5' : 'translate-x-0'
+              darkMode ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
             }`}
           />
         </button>
@@ -212,18 +212,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">
-                TechLane Progressive Web App
+                تطبيق تيك لين (PWA)
               </h3>
               <p className="text-xs text-[#5B5F61] dark:text-slate-400">
                 {isInstalled
-                  ? 'Installed in standalone mode on this device'
-                  : 'Install on your home screen for instant offline shopping'}
+                  ? 'مثبت كـ تطبيق مستقل على هذا الجهاز'
+                  : 'ثبّت التطبيق على شاشتك الرئيسية للتسوق السريع حتى بدون إنترنت'}
               </p>
             </div>
           </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 whitespace-nowrap ${
               isOnline
                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                 : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
@@ -234,7 +234,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             ) : (
               <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
             )}
-            {isOnline ? 'Online' : 'Offline Mode'}
+            {isOnline ? 'متصل' : 'وضع عدم الاتصال'}
           </span>
         </div>
 
@@ -246,7 +246,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#2563EB] text-white text-xs font-bold shadow-sm hover:bg-[#1D4ED8] transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
-              Install TechLane App
+              تثبيت تطبيق تيك لين
             </button>
           )}
 
@@ -261,10 +261,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <RefreshCw className="w-4 h-4 text-[#2563EB]" aria-hidden="true" />
             )}
             {cacheSynced
-              ? 'Offline Catalog Cached'
+              ? 'تم حفظ الكتالوج محلياً'
               : swReady
-                ? 'Refresh Offline Cache'
-                : 'Cache Catalog'}
+                ? 'تحديث الذاكرة المؤقتة'
+                : 'حفظ الكتالوج محلياً'}
           </button>
 
           <button
@@ -273,7 +273,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-[#E0E3E6] dark:border-slate-700 text-[#5B5F61] dark:text-slate-300 text-xs font-semibold hover:text-[#DE3730] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Reset Demo Data
+            استعادة البيانات الافتراضية
           </button>
         </div>
       </article>

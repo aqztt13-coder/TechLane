@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import type { HardwareSvgType } from '../types/store';
+import { sanitizeImageUrl } from '../utils/security';
 
 interface ProductVisualProps {
   image?: string;
@@ -167,11 +168,16 @@ export const ProductVisual: React.FC<ProductVisualProps> = ({
   className = '',
 }) => {
   const [imgError, setImgError] = useState(false);
+  const safeImage = sanitizeImageUrl(image);
 
-  if (image && !imgError) {
+  useEffect(() => {
+    setImgError(false);
+  }, [safeImage]);
+
+  if (safeImage && !imgError) {
     return (
       <img
-        src={image}
+        src={safeImage}
         alt={alt}
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}

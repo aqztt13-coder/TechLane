@@ -1,19 +1,24 @@
 export type Category =
-  | 'All Tech'
-  | 'Smartphones'
-  | 'Laptops'
-  | 'Audio & Headphones'
-  | 'Smartwatches'
-  | 'Gaming'
-  | 'Accessories';
+  | 'الكل'
+  | 'هواتف ذكية'
+  | 'لابتوبات'
+  | 'سماعات وصوتيات'
+  | 'ساعات ذكية'
+  | 'ألعاب'
+  | 'إكسسوارات';
 
-export type ProductCategory = Exclude<Category, 'All Tech'>;
+export type ProductCategory = Exclude<Category, 'الكل'>;
 
 export type Brand = 'Apple' | 'Samsung' | 'Sony' | 'Logitech' | 'Asus' | (string & {});
 
-export type ColorFamily = 'Black' | 'Silver & Titanium' | 'Blue' | 'Orange';
+export type ColorFamily = 'أسود' | 'فضي وتيتانيوم' | 'أزرق' | 'برتقالي';
 
-export type PriceRangeKey = 'all' | 'under-150' | '150-500' | '500-1200' | '1200-plus';
+export type PriceRangeKey =
+  | 'all'
+  | 'under-200k'
+  | '200k-700k'
+  | '700k-1500k'
+  | '1500k-plus';
 
 export type SortOption = 'featured' | 'price-asc' | 'price-desc' | 'rating-desc';
 

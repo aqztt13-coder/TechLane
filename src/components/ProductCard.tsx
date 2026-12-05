@@ -1,7 +1,7 @@
 import React from 'react';
 import { Heart, Star } from 'lucide-react';
 import type { Product } from '../types/store';
-import { formatCurrency } from '../utils/storeLogic';
+import { formatIQD } from '../utils/storeLogic';
 import { ProductVisual } from './ProductVisual';
 
 interface ProductCardProps {
@@ -23,7 +23,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <button
           type="button"
           onClick={() => onSelect(product)}
-          aria-label={`Quick view ${product.name}`}
+          aria-label={`معاينة سريعة للمنتج ${product.name}`}
           className="w-full h-full block rounded-lg overflow-hidden cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB]"
         >
           <ProductVisual
@@ -39,11 +39,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           onClick={() => onToggleFavorite(product.id)}
           aria-label={
             isFavorite
-              ? `Remove ${product.name} from favorites`
-              : `Save ${product.name} to favorites`
+              ? `إزالة ${product.name} من المفضلة`
+              : `إضافة ${product.name} إلى المفضلة`
           }
           aria-pressed={isFavorite}
-          className={`absolute top-2 right-2 w-8 h-8 rounded-full bg-white dark:bg-slate-900 flex items-center justify-center shadow-sm transition-transform active:scale-90 cursor-pointer ${
+          className={`absolute top-2 end-2 w-8 h-8 rounded-full bg-white dark:bg-slate-900 flex items-center justify-center shadow-sm transition-transform active:scale-90 cursor-pointer ${
             isFavorite
               ? 'text-[#DE3730]'
               : 'text-[#5B5F61] dark:text-slate-400 hover:text-[#DE3730]'
@@ -57,8 +57,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         </button>
 
         {/* Floating Royal Blue Price Tag */}
-        <span className="absolute -bottom-3 left-2 px-2.5 py-1 rounded-full bg-[#2563EB] text-white shadow-sm tabular-nums pointer-events-none">
-          <span className="text-xs font-bold">{formatCurrency(product.price)}</span>
+        <span className="absolute -bottom-3 start-2 px-2.5 py-1 rounded-full bg-[#2563EB] text-white shadow-sm tabular-nums pointer-events-none whitespace-nowrap">
+          <span className="text-xs font-bold">{formatIQD(product.price)}</span>
         </span>
       </div>
 
@@ -71,7 +71,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 : 'text-[#5B5F61] dark:text-slate-400'
             }
           >
-            {product.stock === 0 ? 'Out of Stock' : `${product.stock} Stocks Left`}
+            {product.stock === 0 ? 'نفذت الكمية' : `متبقي ${product.stock} قطع`}
           </span>
           <span className="inline-flex items-center gap-0.5 text-[#191C1E] dark:text-slate-200">
             <Star
@@ -88,7 +88,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <button
           type="button"
           onClick={() => onSelect(product)}
-          className="text-left cursor-pointer group"
+          className="text-start cursor-pointer group"
         >
           <span className="block text-[11px] font-medium text-[#5B5F61] dark:text-slate-400">
             {product.brand} · {product.category}
