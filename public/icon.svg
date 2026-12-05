@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192" fill="none">
+  <rect width="192" height="192" rx="44" fill="#2563EB"/>
+  <rect x="44" y="44" width="104" height="104" rx="22" stroke="#FFFFFF" stroke-width="8" fill="#1D4ED8"/>
+  <!-- Chip pins -->
+  <path d="M72 28V44M96 28V44M120 28V44M72 148V164M96 148V164M120 148V164M28 72H44M28 96H44M28 120H44M148 72H164M148 96H164M148 120H164" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round"/>
+  <!-- High-voltage tech bolt accent -->
+  <path d="M104 60L74 100H96L88 132L118 92H96L104 60Z" fill="#FACC15" stroke="#FACC15" stroke-width="3" stroke-linejoin="round"/>
+</svg>

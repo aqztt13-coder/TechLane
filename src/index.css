@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-royal-blue: #2563EB;
+  --color-royal-blue-deep: #003EA8;
+  --color-vibrant-yellow: #FACC15;
+  --color-on-accent: #231B00;
+  --color-soft-slate: #F8FAFC;
+  --color-pure-white: #FFFFFF;
+  --color-primary: #2563EB;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #DBE1FF;
+  --color-on-primary-container: #00174B;
+  --color-accent: #FACC15;
+  --color-surface: #F8FAFC;
+  --color-surface-container-lowest: #FFFFFF;
+  --color-surface-container-low: #EFF1F4;
+  --color-surface-container: #E0E3E6;
+  --color-on-surface: #191C1E;
+  --color-on-surface-variant: #5B5F61;
+  --color-outline: #C4C7CA;
+  --color-outline-variant: #E0E3E6;
+
+  --font-display: "Alatsi", sans-serif;
+  --font-headline: "Alatsi", sans-serif;
+  --font-body: "Instrument Sans", sans-serif;
+  --font-mono: "Red Hat Mono", monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-body);
+    scroll-behavior: smooth;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    outline-color: #2563EB;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}

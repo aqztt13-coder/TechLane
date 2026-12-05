@@ -1,0 +1,6 @@
+{
+  "name": "TechLane Electronics",
+  "description": "Interactive Electronics & Smart Gadgets E-Commerce PWA featuring smartphones, laptops, audio gear, smartwatches, and gaming hardware.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
