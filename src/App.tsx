@@ -34,14 +34,18 @@ import { storeService } from './services/storeService';
 import { scrollFocusedFieldIntoView } from './utils/keyboard';
 import type {
   ActiveTab,
+  CardNetwork,
   CartItem,
   Category,
+  CheckoutCustomerDetails,
   FilterState,
   NewProductInput,
   Order,
   OrderStatus,
+  PaymentMethod,
   Product,
   PromoCode,
+  StoreSettings,
 } from './types/store';
 import {
   DEFAULT_FILTERS,
@@ -52,8 +56,9 @@ import {
   formatIQD,
   reconcileCartWithCatalog,
   updateCartItemQuantity,
+  validateCheckoutDetails,
 } from './utils/storeLogic';
-import { sanitizeSearchQuery, sanitizeText } from './utils/security';
+import { sanitizeSearchQuery } from './utils/security';
 
 const ORDER_STATUS_AR: Record<OrderStatus, string> = {
   Processing: 'قيد التجهيز',
@@ -97,6 +102,9 @@ export default function App() {
     storeService.getAppliedPromo()
   );
   const [darkMode, setDarkMode] = useState<boolean>(() => storeService.getDarkMode());
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(() =>
+    storeService.getSettings()
+  );
   const [hasAdminPin, setHasAdminPin] = useState<boolean>(() =>
     storeService.hasAdminPin()
   );
@@ -195,35 +203,64 @@ export default function App() {
     });
   };
 
-  const handleCheckout = (paymentMethod: 'Apple Pay' | 'Card'): Order | null => {
+  const handleCheckout = (
+    paymentMethod: PaymentMethod,
+    customer: CheckoutCustomerDetails,
+    paymentMeta?: { cardNetwork: CardNetwork; transactionId: string }
+  ): Order | null => {
     const canonicalProducts = storeService.getProducts();
     const canonicalPromos = storeService.getPromoCodes();
+    const canonicalSettings = storeService.getSettings();
     const verifiedCart = reconcileCartWithCatalog(cart, canonicalProducts);
     if (verifiedCart.length === 0) {
       setCart([]);
       return null;
     }
 
+    const customerCheck = validateCheckoutDetails(customer);
+    if (!customerCheck.valid || !customerCheck.sanitized) {
+      showToast('يرجى التحقق من بيانات التوصيل ورقم الهاتف العراقي');
+      return null;
+    }
+
+    const effectiveMethod: PaymentMethod =
+      paymentMethod === 'ElectronicCard' &&
+      canonicalSettings.electronicPaymentEnabled
+        ? 'ElectronicCard'
+        : 'COD';
+
     const totals = calculateCartTotals(
       verifiedCart,
       promoCode,
       canonicalPromos,
-      canonicalProducts
+      canonicalProducts,
+      customerCheck.sanitized.governorate,
+      canonicalSettings
     );
     const orderNumber = `TL-${Math.floor(1000 + Math.random() * 9000)}`;
     const newOrder: Order = {
       id: orderNumber,
-      createdAt: new Date().toLocaleDateString('ar-IQ', {
+      createdAt: new Date().toLocaleDateString('ar-IQ-u-nu-latn', {
         day: '2-digit',
         month: 'long',
         year: 'numeric',
       }),
       status: 'Processing',
-      paymentMethod,
-      customerName: sanitizeText('علي المنصور', 80),
+      paymentMethod: effectiveMethod,
+      ...(effectiveMethod === 'ElectronicCard' && paymentMeta
+        ? {
+            cardNetwork: paymentMeta.cardNetwork,
+            transactionId: paymentMeta.transactionId,
+          }
+        : {}),
+      customerName: customerCheck.sanitized.fullName,
+      governorate: customerCheck.sanitized.governorate,
+      address: customerCheck.sanitized.address,
+      phone: customerCheck.sanitized.phone,
       promoCode: totals.discount > 0 ? promoCode : null,
       subtotal: totals.subtotal,
       discount: totals.discount,
+      deliveryFee: totals.deliveryFee,
       total: totals.total,
       items: verifiedCart.map((item) => ({
         productId: item.productId,
@@ -297,8 +334,15 @@ export default function App() {
     setFavoriteIds(reset.favoriteIds);
     setOrders(reset.orders);
     setPromoCode(reset.appliedPromo);
+    setStoreSettings(reset.settings);
     setFilters(DEFAULT_FILTERS);
     showToast('تمت استعادة بيانات المتجر الافتراضية');
+  };
+
+  const handleUpdateSettings = (nextSettings: StoreSettings) => {
+    const saved = storeService.saveSettings(nextSettings);
+    setStoreSettings(saved);
+    showToast('تم تحديث إعدادات التوصيل والدفع');
   };
 
   // Admin Handlers via storeService
@@ -732,6 +776,8 @@ export default function App() {
               onDeletePromoCode={handleDeletePromoCode}
               orders={orders}
               onUpdateOrderStatus={handleUpdateOrderStatus}
+              storeSettings={storeSettings}
+              onUpdateSettings={handleUpdateSettings}
             />
           )}
         </main>
@@ -858,6 +904,7 @@ export default function App() {
         products={products}
         promoCode={promoCode}
         promoCodes={promoCodes}
+        storeSettings={storeSettings}
         onUpdateQty={handleUpdateQty}
         onApplyPromoCode={setPromoCode}
         onCheckout={handleCheckout}

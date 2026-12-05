@@ -185,3 +185,47 @@ export function sanitizeExternalUrl(url?: string): string | undefined {
     return undefined;
   }
 }
+
+const IRAQI_MOBILE_REGEX = /^07[5789]\d{8}$/;
+
+/**
+ * Converts Eastern Arabic (٠-٩) and Persian (۰-۹) numerals to ASCII digits,
+ * strips markup/spaces/dashes, and keeps up to 11 digits.
+ */
+export function normalizeIraqiPhone(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const converted = stripDangerousMarkup(raw)
+    .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0));
+  return converted.replace(/\D/g, '').slice(0, 11);
+}
+
+/**
+ * Validates that a phone number is an 11-digit Iraqi mobile number
+ * starting with 077, 078, 075, or 079.
+ */
+export function validateIraqiPhone(raw: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = normalizeIraqiPhone(raw);
+  if (!normalized) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'يرجى إدخال رقم الهاتف العراقي.',
+    };
+  }
+  if (!IRAQI_MOBILE_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: 'يجب أن يتكون رقم الهاتف العراقي من 11 رقماً ويبدأ بـ 077 أو 078 أو 075 أو 079.',
+    };
+  }
+  return {
+    valid: true,
+    normalized,
+  };
+}

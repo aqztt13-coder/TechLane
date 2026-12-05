@@ -120,6 +120,46 @@ export interface FilterState {
   sortBy: SortOption;
 }
 
+export const IRAQI_GOVERNORATES = [
+  'بغداد',
+  'البصرة',
+  'نينوى',
+  'أربيل',
+  'السليمانية',
+  'دهوك',
+  'كركوك',
+  'الأنبار',
+  'ديالى',
+  'بابل',
+  'كربلاء',
+  'النجف',
+  'واسط',
+  'القادسية',
+  'ميسان',
+  'ذي قار',
+  'المثنى',
+  'صلاح الدين',
+] as const;
+
+export type IraqiGovernorate = (typeof IRAQI_GOVERNORATES)[number];
+
+export type PaymentMethod = 'COD' | 'ElectronicCard';
+
+export type CardNetwork = 'QiCard' | 'Mastercard' | 'Visa';
+
+export interface StoreSettings {
+  baghdadBasraFee: number;
+  otherGovernoratesFee: number;
+  electronicPaymentEnabled: boolean;
+}
+
+export interface CheckoutCustomerDetails {
+  fullName: string;
+  governorate: IraqiGovernorate;
+  address: string;
+  phone: string;
+}
+
 export type OrderStatus = 'Processing' | 'Shipped' | 'Delivered';
 
 export interface OrderItemSummary {
@@ -134,11 +174,17 @@ export interface Order {
   id: string;
   createdAt: string;
   status: OrderStatus;
-  paymentMethod: 'Apple Pay' | 'Card';
-  customerName?: string;
+  paymentMethod: PaymentMethod;
+  cardNetwork?: CardNetwork;
+  transactionId?: string;
+  customerName: string;
+  governorate: IraqiGovernorate;
+  address: string;
+  phone: string;
   promoCode: string | null;
   subtotal: number;
   discount: number;
+  deliveryFee: number;
   total: number;
   items: OrderItemSummary[];
 }

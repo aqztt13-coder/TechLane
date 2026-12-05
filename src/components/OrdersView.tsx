@@ -1,5 +1,5 @@
 import React from 'react';
-import { PackageCheck, RotateCw } from 'lucide-react';
+import { MapPin, PackageCheck, RotateCw } from 'lucide-react';
 import type { Order, OrderStatus } from '../types/store';
 import { formatIQD } from '../utils/storeLogic';
 
@@ -15,10 +15,15 @@ const STATUS_LABEL_AR: Record<OrderStatus, string> = {
   Delivered: 'تم التوصيل',
 };
 
-const PAYMENT_LABEL_AR: Record<'Apple Pay' | 'Card', string> = {
-  'Apple Pay': 'Apple Pay',
-  Card: 'بطاقة دفع',
-};
+function formatOrderPaymentLabel(order: Order): string {
+  if (order.paymentMethod === 'COD') {
+    return 'الدفع عند الاستلام';
+  }
+  if (order.cardNetwork) {
+    return `دفع إلكتروني (${order.cardNetwork})`;
+  }
+  return 'الدفع الإلكتروني';
+}
 
 export const OrdersView: React.FC<OrdersViewProps> = ({
   orders,
@@ -33,7 +38,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
             الطلبات
           </h1>
           <p className="text-sm text-[#5B5F61] dark:text-slate-400">
-            تتبع حالة الشحنات وأعد طلب أجهزتك المفضلة بسهولة
+            تتبع حالة الشحنات داخل العراق وأعد طلب أجهزتك المفضلة بسهولة
           </p>
         </div>
         <span className="text-xs font-semibold text-[#5B5F61] dark:text-slate-400 tabular-nums">
@@ -72,7 +77,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       طلب #{order.id}
                     </span>
                     <p className="text-xs text-[#5B5F61] dark:text-slate-400 mt-0.5">
-                      {order.createdAt} · {PAYMENT_LABEL_AR[order.paymentMethod]}
+                      {order.createdAt} · {formatOrderPaymentLabel(order)}
                     </p>
                   </div>
                   <span
@@ -85,6 +90,19 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     }`}
                   >
                     {STATUS_LABEL_AR[order.status]}
+                  </span>
+                </div>
+
+                {/* Delivery Summary */}
+                <div className="px-3 py-2 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/70 border border-[#E0E3E6] dark:border-slate-700 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[#191C1E] dark:text-slate-200 font-medium min-w-0 truncate">
+                    <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {order.governorate} · {order.address}
+                    </span>
+                  </span>
+                  <span dir="ltr" className="font-mono text-[11px] text-[#5B5F61] dark:text-slate-400 shrink-0">
+                    {order.phone}
                   </span>
                 </div>
 
@@ -105,6 +123,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       </span>
                     </div>
                   ))}
+                  <div className="flex items-center justify-between text-[11px] text-[#5B5F61] dark:text-slate-400 pt-1">
+                    <span>أجور التوصيل ({order.governorate})</span>
+                    <span className="tabular-nums whitespace-nowrap">
+                      {formatIQD(order.deliveryFee)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -113,7 +137,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                   <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
                     {order.promoCode
                       ? `تم تطبيق كود ${order.promoCode}`
-                      : 'الإجمالي المدفوع'}
+                      : order.transactionId
+                        ? `مرجع ${order.transactionId}`
+                        : 'الإجمالي النهائي'}
                   </span>
                   <span className="font-display text-lg text-[#191C1E] dark:text-white tabular-nums whitespace-nowrap">
                     {formatIQD(order.total)}

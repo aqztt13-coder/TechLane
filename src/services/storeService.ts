@@ -1,22 +1,30 @@
 import { PRODUCTS as SEED_PRODUCTS } from '../data/catalog';
 import type {
+  CardNetwork,
   CartItem,
   ColorFamily,
   HardwareSvgType,
   NewProductInput,
   Order,
   OrderStatus,
+  PaymentMethod,
   Product,
   ProductCategory,
   PromoCode,
+  StoreSettings,
 } from '../types/store';
 import {
   sanitizeImageUrl,
   sanitizePromoCodeInput,
   sanitizeText,
   validateAdminImageUrl,
+  validateIraqiPhone,
 } from '../utils/security';
-import { reconcileCartWithCatalog } from '../utils/storeLogic';
+import {
+  DEFAULT_STORE_SETTINGS,
+  isValidIraqiGovernorate,
+  reconcileCartWithCatalog,
+} from '../utils/storeLogic';
 
 export { sanitizeImageUrl, validateAdminImageUrl };
 
@@ -28,6 +36,7 @@ export const STORAGE_KEYS = {
   ORDERS: 'techlane_orders_ar_v1',
   APPLIED_PROMO: 'techlane_promo_ar_v1',
   DARK: 'techlane_dark_v1',
+  SETTINGS: 'techlane_settings_ar_v1',
   ADMIN_PIN_HASH: 'admin_pin_hash',
   ADMIN_UNLOCKED: 'techlane_admin_unlocked_v1',
 } as const;
@@ -120,12 +129,16 @@ export const SEED_ORDERS: Order[] = [
     id: 'TL-8421',
     createdAt: '01 كانون الأول 2026',
     status: 'Delivered',
-    paymentMethod: 'Apple Pay',
+    paymentMethod: 'COD',
     customerName: 'علي المنصور',
+    governorate: 'بغداد',
+    address: 'الكرادة - قرب ساحة كهرمانة',
+    phone: '07701234567',
     promoCode: null,
     subtotal: 1450000,
     discount: 0,
-    total: 1450000,
+    deliveryFee: 5000,
+    total: 1455000,
     items: [
       {
         productId: 'iphone-16-pro',
@@ -454,6 +467,44 @@ function validateCartItemRecord(raw: unknown): CartItem | null {
   };
 }
 
+function normalizePaymentMethod(raw: unknown): PaymentMethod {
+  if (raw === 'ElectronicCard' || raw === 'Card' || raw === 'Apple Pay') {
+    return 'ElectronicCard';
+  }
+  return 'COD';
+}
+
+function normalizeCardNetwork(raw: unknown): CardNetwork | undefined {
+  if (raw === 'QiCard' || raw === 'Mastercard' || raw === 'Visa') {
+    return raw;
+  }
+  return undefined;
+}
+
+function validateStoreSettingsRecord(raw: unknown): StoreSettings | null {
+  if (!isPlainObject(raw)) return null;
+  const baghdadBasraFee = Number(raw.baghdadBasraFee);
+  const otherGovernoratesFee = Number(raw.otherGovernoratesFee);
+  if (
+    !Number.isFinite(baghdadBasraFee) ||
+    baghdadBasraFee < 0 ||
+    baghdadBasraFee > 1_000_000 ||
+    !Number.isFinite(otherGovernoratesFee) ||
+    otherGovernoratesFee < 0 ||
+    otherGovernoratesFee > 1_000_000
+  ) {
+    return null;
+  }
+  return {
+    baghdadBasraFee: Math.round(baghdadBasraFee),
+    otherGovernoratesFee: Math.round(otherGovernoratesFee),
+    electronicPaymentEnabled:
+      typeof raw.electronicPaymentEnabled === 'boolean'
+        ? raw.electronicPaymentEnabled
+        : true,
+  };
+}
+
 function validateOrderRecord(raw: unknown): Order | null {
   if (!isPlainObject(raw)) return null;
   if (typeof raw.id !== 'string' || !Array.isArray(raw.items)) return null;
@@ -461,15 +512,26 @@ function validateOrderRecord(raw: unknown): Order | null {
   const id = sanitizeText(raw.id, 32);
   if (!id) return null;
 
-  const paymentMethod = raw.paymentMethod === 'Card' ? 'Card' : 'Apple Pay';
+  const paymentMethod: PaymentMethod =
+    raw.paymentMethod === 'COD' ? 'COD' : normalizePaymentMethod(raw.paymentMethod);
+  const cardNetwork =
+    paymentMethod === 'ElectronicCard' ? normalizeCardNetwork(raw.cardNetwork) : undefined;
+  const transactionId =
+    paymentMethod === 'ElectronicCard' && typeof raw.transactionId === 'string'
+      ? sanitizeText(raw.transactionId, 64) || undefined
+      : undefined;
+
   const subtotal = Number(raw.subtotal);
   const discount = Number(raw.discount);
+  const rawDeliveryFee = raw.deliveryFee !== undefined ? Number(raw.deliveryFee) : 0;
   const total = Number(raw.total);
   if (
     !Number.isFinite(subtotal) ||
     subtotal < 0 ||
     !Number.isFinite(discount) ||
     discount < 0 ||
+    !Number.isFinite(rawDeliveryFee) ||
+    rawDeliveryFee < 0 ||
     !Number.isFinite(total) ||
     total < 0
   ) {
@@ -511,6 +573,17 @@ function validateOrderRecord(raw: unknown): Order | null {
       ? sanitizePromoCodeInput(raw.promoCode)
       : null;
 
+  const governorate = isValidIraqiGovernorate(raw.governorate)
+    ? raw.governorate
+    : 'بغداد';
+  const address =
+    sanitizeText(
+      typeof raw.address === 'string' ? raw.address : 'بغداد - توصيل قياسي',
+      180
+    ) || 'بغداد - توصيل قياسي';
+  const phoneCheck = validateIraqiPhone(typeof raw.phone === 'string' ? raw.phone : '');
+  const phone = phoneCheck.valid ? phoneCheck.normalized : '07700000000';
+
   return {
     id,
     createdAt:
@@ -520,13 +593,20 @@ function validateOrderRecord(raw: unknown): Order | null {
       ) || formatTodayDate(),
     status: normalizeOrderStatus(raw.status),
     paymentMethod,
-    customerName: sanitizeText(
-      typeof raw.customerName === 'string' ? raw.customerName : 'علي المنصور',
-      80
-    ),
+    ...(cardNetwork ? { cardNetwork } : {}),
+    ...(transactionId ? { transactionId } : {}),
+    customerName:
+      sanitizeText(
+        typeof raw.customerName === 'string' ? raw.customerName : 'علي المنصور',
+        80
+      ) || 'علي المنصور',
+    governorate,
+    address,
+    phone,
     promoCode,
     subtotal: Math.round(subtotal),
     discount: Math.round(discount),
+    deliveryFee: Math.round(rawDeliveryFee),
     total: Math.round(total),
     items,
   };
@@ -605,7 +685,7 @@ export interface StoreService {
   createOrder(order: Order): Order[];
   updateOrderStatus(orderId: string, status: OrderStatus): Order[];
 
-  // Cart, Favorites & Preferences
+  // Cart, Favorites, Settings & Preferences
   getCart(): CartItem[];
   saveCart(cart: CartItem[]): void;
   getFavorites(): string[];
@@ -614,6 +694,8 @@ export interface StoreService {
   saveAppliedPromo(code: string | null): void;
   getDarkMode(): boolean;
   saveDarkMode(dark: boolean): void;
+  getSettings(): StoreSettings;
+  saveSettings(settings: StoreSettings): StoreSettings;
 
   // Admin Authentication & Reset
   hasAdminPin(): boolean;
@@ -633,6 +715,7 @@ export interface StoreService {
     favoriteIds: string[];
     orders: Order[];
     appliedPromo: string | null;
+    settings: StoreSettings;
   };
 }
 
@@ -1006,6 +1089,20 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
   const saveDarkMode = (dark: boolean): void =>
     writeJson(STORAGE_KEYS.DARK, Boolean(dark));
 
+  const getSettings = (): StoreSettings =>
+    readValidatedJson<StoreSettings>(
+      STORAGE_KEYS.SETTINGS,
+      DEFAULT_STORE_SETTINGS,
+      validateStoreSettingsRecord
+    );
+
+  const saveSettings = (settings: StoreSettings): StoreSettings => {
+    const validated =
+      validateStoreSettingsRecord(settings) ?? DEFAULT_STORE_SETTINGS;
+    writeJson(STORAGE_KEYS.SETTINGS, validated);
+    return validated;
+  };
+
   const hasAdminPin = (): boolean => {
     try {
       const stored = storage.getItem(STORAGE_KEYS.ADMIN_PIN_HASH);
@@ -1100,6 +1197,7 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     saveFavorites(SEED_FAVORITES);
     saveOrders(SEED_ORDERS);
     saveAppliedPromo(null);
+    const settings = saveSettings(DEFAULT_STORE_SETTINGS);
     return {
       products: SEED_PRODUCTS,
       promoCodes: SEED_PROMO_CODES,
@@ -1107,6 +1205,7 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
       favoriteIds: SEED_FAVORITES,
       orders: SEED_ORDERS,
       appliedPromo: null,
+      settings,
     };
   };
 
@@ -1133,6 +1232,8 @@ export function createStoreService(storage: StorageLike = getDefaultStorage()): 
     saveAppliedPromo,
     getDarkMode,
     saveDarkMode,
+    getSettings,
+    saveSettings,
     hasAdminPin,
     setupAdminPin,
     verifyAdminPin,

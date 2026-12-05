@@ -16,6 +16,7 @@ import type {
   OrderStatus,
   Product,
   PromoCode,
+  StoreSettings,
 } from '../types/store';
 import { AdminDashboard } from './AdminDashboard';
 
@@ -57,6 +58,8 @@ interface ProfileViewProps {
   onDeletePromoCode: (code: string) => void;
   orders: Order[];
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  storeSettings: StoreSettings;
+  onUpdateSettings: (settings: StoreSettings) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -86,6 +89,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeletePromoCode,
   orders,
   onUpdateOrderStatus,
+  storeSettings,
+  onUpdateSettings,
 }) => {
   const [cacheSynced, setCacheSynced] = useState(false);
 
@@ -163,6 +168,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         onDeletePromoCode={onDeletePromoCode}
         orders={orders}
         onUpdateOrderStatus={onUpdateOrderStatus}
+        storeSettings={storeSettings}
+        onUpdateSettings={onUpdateSettings}
       />
 
       {/* Appearance & Dark Mode */}

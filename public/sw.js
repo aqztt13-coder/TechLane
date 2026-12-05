@@ -1,9 +1,4 @@
-const CACHE_NAME = 'techlane-pwa-v3';
-
-const TRUSTED_CDN_ORIGINS = new Set([
-  'https://fonts.googleapis.com',
-  'https://fonts.gstatic.com',
-]);
+const CACHE_NAME = 'techlane-pwa-v4';
 
 const SENSITIVE_PATH_PREFIXES = ['/api/', '/admin', '/auth', '/checkout'];
 
@@ -27,9 +22,7 @@ const STATIC_ASSETS = [
 ];
 
 function isTrustedOrigin(url) {
-  return (
-    url.origin === self.location.origin || TRUSTED_CDN_ORIGINS.has(url.origin)
-  );
+  return url.origin === self.location.origin;
 }
 
 function isSensitiveRequest(request, url) {
@@ -149,7 +142,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets and approved font origins: stale-while-revalidate for verified 200 responses
+  // Same-origin static assets: stale-while-revalidate for verified 200 responses
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)

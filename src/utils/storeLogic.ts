@@ -1,10 +1,46 @@
-import type { CartItem, FilterState, Product, PromoCode } from '../types/store';
+import {
+  IRAQI_GOVERNORATES,
+  type CartItem,
+  type CheckoutCustomerDetails,
+  type FilterState,
+  type IraqiGovernorate,
+  type Product,
+  type PromoCode,
+  type StoreSettings,
+} from '../types/store';
 import {
   sanitizeImageUrl,
   sanitizePromoCodeInput,
   sanitizeSearchQuery,
   sanitizeText,
+  validateIraqiPhone,
 } from './security';
+
+export const DEFAULT_STORE_SETTINGS: StoreSettings = {
+  baghdadBasraFee: 5000,
+  otherGovernoratesFee: 8000,
+  electronicPaymentEnabled: true,
+};
+
+const TIER_1_GOVERNORATES = new Set<IraqiGovernorate>(['بغداد', 'البصرة']);
+
+export function isValidIraqiGovernorate(value: unknown): value is IraqiGovernorate {
+  return (
+    typeof value === 'string' &&
+    (IRAQI_GOVERNORATES as readonly string[]).includes(value)
+  );
+}
+
+export function getDeliveryFeeForGovernorate(
+  governorate: IraqiGovernorate | '' | null | undefined,
+  settings: StoreSettings = DEFAULT_STORE_SETTINGS
+): number {
+  if (!governorate || !isValidIraqiGovernorate(governorate)) return 0;
+  const rawFee = TIER_1_GOVERNORATES.has(governorate)
+    ? settings.baghdadBasraFee
+    : settings.otherGovernoratesFee;
+  return Number.isFinite(rawFee) ? Math.min(1_000_000, Math.max(0, Math.round(rawFee))) : 0;
+}
 
 export const DEFAULT_FILTERS: FilterState = {
   searchQuery: '',
@@ -191,6 +227,7 @@ export interface CartTotals {
   itemCount: number;
   subtotal: number;
   discount: number;
+  deliveryFee: number;
   total: number;
   appliedPromoLabel: string | null;
 }
@@ -199,7 +236,9 @@ export function calculateCartTotals(
   items: CartItem[],
   promoCode: string | null,
   promoCodes: PromoCode[] = DEFAULT_PROMO_CODES,
-  catalogProducts?: Product[]
+  catalogProducts?: Product[],
+  governorate?: IraqiGovernorate | '' | null,
+  storeSettings: StoreSettings = DEFAULT_STORE_SETTINGS
 ): CartTotals {
   const verifiedItems = catalogProducts
     ? reconcileCartWithCatalog(items, catalogProducts)
@@ -238,16 +277,70 @@ export function calculateCartTotals(
     ? Math.min(0.9, Math.max(0.01, promo.discountRate))
     : 0;
   const discount = promo ? Math.round(subtotal * discountRate) : 0;
-  const total = Math.max(0, Math.round(subtotal - discount));
+  const deliveryFee =
+    itemCount > 0 && governorate
+      ? getDeliveryFeeForGovernorate(governorate, storeSettings)
+      : 0;
+  const total = Math.max(0, Math.round(subtotal - discount + deliveryFee));
 
   return {
     itemCount,
     subtotal: Math.round(subtotal),
     discount,
+    deliveryFee,
     total,
     appliedPromoLabel: promo
       ? `${normalizedCode} (${sanitizeText(promo.label, 80)})`
       : null,
+  };
+}
+
+export interface CheckoutValidationResult {
+  valid: boolean;
+  errors: Partial<Record<keyof CheckoutCustomerDetails, string>>;
+  sanitized?: CheckoutCustomerDetails;
+}
+
+export function validateCheckoutDetails(input: {
+  fullName: string;
+  governorate: string;
+  address: string;
+  phone: string;
+}): CheckoutValidationResult {
+  const errors: Partial<Record<keyof CheckoutCustomerDetails, string>> = {};
+  const fullName = sanitizeText(input.fullName ?? '', 80);
+  const address = sanitizeText(input.address ?? '', 180);
+  const phoneResult = validateIraqiPhone(input.phone ?? '');
+
+  if (fullName.length < 2) {
+    errors.fullName = 'يرجى إدخال الاسم الكامل للمستلم.';
+  }
+
+  if (!isValidIraqiGovernorate(input.governorate)) {
+    errors.governorate = 'يرجى اختيار المحافظة العراقية.';
+  }
+
+  if (address.length < 4) {
+    errors.address = 'يرجى كتابة المنطقة وأقرب نقطة دالة للتوصيل.';
+  }
+
+  if (!phoneResult.valid) {
+    errors.phone = phoneResult.error;
+  }
+
+  if (Object.keys(errors).length > 0 || !isValidIraqiGovernorate(input.governorate)) {
+    return { valid: false, errors };
+  }
+
+  return {
+    valid: true,
+    errors: {},
+    sanitized: {
+      fullName,
+      governorate: input.governorate,
+      address,
+      phone: phoneResult.normalized,
+    },
   };
 }
 

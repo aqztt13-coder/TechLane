@@ -1,7 +1,7 @@
 # Security Summary
 
-**Reviewed Files**: 22
-**Issues Resolved**: 5
+**Reviewed Files**: 26
+**Issues Resolved**: 7
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
@@ -9,16 +9,18 @@
 | Unsanitized User & Admin Inputs | `src/App.tsx` | 453 | Search queries, product metadata, specs, and promo inputs were stored without stripping HTML tags, `<script>` blocks, or inline event handlers. | Medium | Fixed | Created `src/utils/security.ts` (`stripDangerousMarkup`, `sanitizeText`, `sanitizeSearchQuery`, `sanitizePromoCodeInput`) and wired it into all storefront, cart, checkout, and admin forms. |
 | Permissive Image URL & SVG Upload Handling | `src/components/AdminDashboard.tsx` | 407 | Product image inputs previously allowed plain `http://` links and uninspected uploaded SVGs without scheme or host restrictions. | Medium | Fixed | Added `validateAdminImageUrl` (`src/utils/security.ts:113`) to allow only public `https://` URLs and validated `data:image/(png\|jpeg\|webp\|svg+xml);base64,` payloads while rejecting local/private IP addresses and scripted SVGs. |
 | Trusting Stored Cart Prices, Quantities, and Corrupted JSON | `src/services/storeService.ts` | 941 | Cart totals and quantities read from `localStorage` could retain tampered unit prices, out-of-range quantities, or crash on malformed JSON. | High | Fixed | Added `readValidatedJson` schema validators (`src/services/storeService.ts:644`) and `reconcileCartWithCatalog` (`src/utils/storeLogic.ts:60`) to re-price against the canonical catalog, clamp quantities to live stock, cap promo rates, and reset corrupted storage safely. |
-| Missing Deployment Security Headers | `vercel.json` | 1 | Production deployments lacked Content Security Policy, framing protection, and transport security headers (`vercel.json` & `public/_headers`). | Medium | Fixed | Created `vercel.json` and `public/_headers` enforcing strict CSP (`default-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and `HSTS`. |
-| Broad Service Worker Origin & Response Caching | `public/sw.js` | 62 | Fetch caching matched hostnames with `.includes('fonts.')`, cached navigation responses regardless of status, and did not validate `message` origins. | Medium | Fixed | Replaced substring checks with exact origin allowlists (`self.location.origin`, Google Fonts), blocked caching for sensitive paths (`/api/`, `/admin`, `/auth`, `/checkout`), enforced `GET` + HTTP `200` checks, verified same-origin `message` events, and bumped cache version to clean stale caches. |
+| External Font Stylesheet Without Subresource Integrity | `index.html` | 29 | External Google Fonts stylesheets were loaded from a third-party CDN without integrity hashes, exposing a third-party stylesheet supply-chain warning. | Medium | Fixed | Removed external Google Fonts `<link>` tags from `index.html`, installed `@fontsource/cairo`, and bundled weights `400`–`800` locally in `src/main.tsx`. |
+| Wildcard Image CSP, Missing HSTS/Cache Controls & Cross-Origin Policies | `vercel.json` | 9 | CSP previously permitted `img-src https:` and external Google Font origins, lacked `upgrade-insecure-requests`, lacked explicit HTML `no-store` vs immutable asset cache headers, and used a 1-year HSTS value. | Medium | Fixed | Tightened CSP in `vercel.json` and `public/_headers` (`img-src 'self' data: blob: https://images.unsplash.com`, `font-src 'self' data:`, `upgrade-insecure-requests`), omitted wildcard CORS while setting `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`, upgraded HSTS to 2 years (`max-age=63072000; includeSubDomains; preload`), and added `Cache-Control: no-store, max-age=0` on HTML and `immutable` caching on `/assets/`. |
+| Broad Service Worker Origin & Response Caching | `public/sw.js` | 28 | Fetch caching previously allowed Google Fonts CDN origins alongside same-origin assets. | Low | Fixed | Restricted `isTrustedOrigin` in `public/sw.js` exclusively to `self.location.origin`, blocked caching for sensitive paths (`/api/`, `/admin`, `/auth`, `/checkout`), enforced `GET` + HTTP `200` checks, verified same-origin `message` events, and bumped cache version to `techlane-pwa-v4`. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
 | Safe DOM Rendering | `src/` | Zero instances of `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `document.write`, `eval()`, or `new Function()` across the entire codebase; all product images are checked via `sanitizeImageUrl` in `src/components/ProductVisual.tsx`. |
-| Dependency Security | `package.json` | Audited all 261 installed packages (`bun audit`) with 0 known vulnerabilities found. |
+| Self-Hosted Typography & Assets | `index.html`, `src/main.tsx` | Zero third-party scripts or stylesheets loaded at runtime; `@fontsource/cairo` font files are bundled into static `/assets/` output. |
+| Dependency Security | `package.json` | Audited installed dependencies (`bun audit`) with 0 known vulnerabilities found. |
 | Admin Authentication | `src/services/storeService.ts` | Admin PINs are never hardcoded and are salted and hashed locally with Web Crypto SHA-256 before saving to `localStorage`. |
-| Production HTTP Headers | `vercel.json`, `public/_headers` | Both Vercel and Cloudflare Pages deployments apply identical CSP, clickjacking, MIME-sniffing, referrer, permissions, and HSTS headers. |
+| Production HTTP Headers | `vercel.json`, `public/_headers` | Both Vercel and Cloudflare Pages deployments apply identical wildcard-free CSP, clickjacking, MIME-sniffing, referrer, permissions, cross-origin isolation, strict cache-control, and 2-year HSTS preload headers. |
 
 ## PoC Verification
 
@@ -90,3 +92,27 @@ Wrapped every storage read in `readValidatedJson` (`src/services/storeService.ts
 
 #### Conclusion
 **Fix Verified** - Manipulated browser storage cannot alter checkout pricing, bypass stock limits, or crash the storefront.
+
+### 4. External CDN Stylesheet Dependencies & Broad CSP Directives
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Third-Party Asset Integrity & Permissive Security Headers |
+| Impact | Medium |
+| Affected File | `index.html:28`, `vercel.json:9`, `public/_headers:2` |
+| Test Scenario | Inspect built HTML and HTTP header configs for external `<link>`/`<script>` tags, wildcard CSP origins (`https:` / `*`), wildcard CORS (`*`), or weak HSTS/Cache-Control rules. |
+
+#### How It Was Fixed
+Self-hosted Arabic `Cairo` typography via `@fontsource/cairo` in `src/main.tsx`, stripped all external Google Fonts `<link>` tags from `index.html`, restricted `public/sw.js` to `self.location.origin`, removed `https:` image wildcards from CSP, added `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin` without wildcard CORS, and enforced 2-year HSTS + `no-store` HTML caching.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `index.html` loads only same-origin `/src/main.tsx` and `/manifest.json`. | Zero third-party scripts or unhashed external CSS requests |
+| 2 | Deployment headers in `vercel.json` and `public/_headers` emit strict CSP (`img-src 'self' data: blob: https://images.unsplash.com`, `upgrade-insecure-requests`) and 2-year HSTS preload. | No wildcard CORS or broad origin allowances |
+| 3 | Automated tests and live Chromium inspection confirm local `Cairo` font faces load with zero external network requests. | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - All styles and fonts execute from self-hosted bundles under strict origin and transport policies.
+

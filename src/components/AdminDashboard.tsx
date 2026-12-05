@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  CreditCard,
   Eye,
   EyeOff,
   ImagePlus,
   KeyRound,
   Lock,
   LockOpen,
+  MapPin,
   Package,
   Plus,
   ReceiptText,
@@ -15,6 +17,7 @@ import {
   Star,
   Tag,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import { BRANDS, CATEGORIES } from '../data/catalog';
@@ -26,6 +29,7 @@ import type {
   Product,
   ProductCategory,
   PromoCode,
+  StoreSettings,
 } from '../types/store';
 import { scrollFocusedFieldIntoView } from '../utils/keyboard';
 import {
@@ -66,6 +70,8 @@ interface AdminDashboardProps {
   onDeletePromoCode: (code: string) => void;
   orders: Order[];
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  storeSettings: StoreSettings;
+  onUpdateSettings: (settings: StoreSettings) => void;
 }
 
 const PRODUCT_CATEGORIES = CATEGORIES.filter(
@@ -80,10 +86,15 @@ const ORDER_STATUS_AR: Record<OrderStatus, string> = {
   Delivered: 'تم التوصيل',
 };
 
-const PAYMENT_LABEL_AR: Record<'Apple Pay' | 'Card', string> = {
-  'Apple Pay': 'Apple Pay',
-  Card: 'بطاقة دفع',
-};
+function formatOrderPaymentLabel(order: Order): string {
+  if (order.paymentMethod === 'COD') {
+    return 'الدفع عند الاستلام';
+  }
+  if (order.cardNetwork) {
+    return `دفع إلكتروني (${order.cardNetwork})`;
+  }
+  return 'الدفع الإلكتروني';
+}
 
 const ALLOWED_UPLOAD_MIMES = new Set([
   'image/png',
@@ -303,6 +314,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDeletePromoCode,
   orders,
   onUpdateOrderStatus,
+  storeSettings,
+  onUpdateSettings,
 }) => {
   const [promptOpen, setPromptOpen] = useState(false);
 
@@ -327,6 +340,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [changePinError, setChangePinError] = useState<string | null>(null);
   const [changePinSuccess, setChangePinSuccess] = useState<string | null>(null);
   const [changeSubmitting, setChangeSubmitting] = useState(false);
+
+  // Delivery & Payment settings state
+  const [baghdadBasraDraft, setBaghdadBasraDraft] = useState(
+    String(storeSettings.baghdadBasraFee)
+  );
+  const [otherGovDraft, setOtherGovDraft] = useState(
+    String(storeSettings.otherGovernoratesFee)
+  );
+  const [settingsSavedNotice, setSettingsSavedNotice] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   const [adminTab, setAdminTab] = useState<AdminTab>('products');
 
@@ -354,6 +377,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [promoError, setPromoError] = useState<string | null>(null);
 
   useEffect(() => {
+    setBaghdadBasraDraft(String(storeSettings.baghdadBasraFee));
+    setOtherGovDraft(String(storeSettings.otherGovernoratesFee));
+  }, [storeSettings.baghdadBasraFee, storeSettings.otherGovernoratesFee]);
+
+  useEffect(() => {
     if (!unlocked) {
       setPromptOpen(false);
       setChangePinError(null);
@@ -362,6 +390,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setNewPinInput('');
       setConfirmNewPinInput('');
       setShowChangePins(false);
+      setSettingsSavedNotice(null);
+      setSettingsError(null);
     }
   }, [unlocked]);
 
@@ -844,7 +874,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             { id: 'products', label: 'المنتجات', count: products.length, icon: Package },
             { id: 'promos', label: 'أكواد الخصم', count: promoCodes.length, icon: Tag },
             { id: 'orders', label: 'الطلبات', count: orders.length, icon: ReceiptText },
-            { id: 'settings', label: 'إعدادات الأمان', count: null, icon: Settings },
+            { id: 'settings', label: 'التوصيل والأمان', count: null, icon: Settings },
           ] as const
         ).map((tab) => {
           const active = adminTab === tab.id;
@@ -1335,12 +1365,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs font-bold text-[#2563EB]">
                           طلب #{order.id}
                         </span>
                         <span className="text-xs text-[#5B5F61] dark:text-slate-400">
-                          {order.createdAt} · {PAYMENT_LABEL_AR[order.paymentMethod]}
+                          {order.createdAt} · {formatOrderPaymentLabel(order)}
                         </span>
                       </div>
                       <p className="text-xs text-[#191C1E] dark:text-slate-200 mt-1">
@@ -1348,6 +1378,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           .map((i) => `${i.quantity}x ${i.name}`)
                           .join('، ')}
                       </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5B5F61] dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#191C1E] dark:text-slate-300">
+                          <MapPin className="w-3 h-3 text-[#2563EB]" aria-hidden="true" />
+                          {order.customerName} · {order.governorate} ({order.address})
+                        </span>
+                        <span dir="ltr" className="font-mono">
+                          {order.phone}
+                        </span>
+                        <span>توصيل: {formatIQD(order.deliveryFee)}</span>
+                        {order.transactionId && (
+                          <span dir="ltr" className="font-mono text-[#2563EB]">
+                            {order.transactionId}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="text-end tabular-nums">
@@ -1402,9 +1447,165 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* 4. ADMIN SETTINGS / CHANGE ADMIN PIN */}
+      {/* 4. ADMIN SETTINGS / DELIVERY, PAYMENT & CHANGE ADMIN PIN */}
       {adminTab === 'settings' && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-5">
+          {/* Iraq Delivery Fees & Electronic Payment Controls */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fee1 = Number(baghdadBasraDraft);
+              const fee2 = Number(otherGovDraft);
+              if (
+                !Number.isFinite(fee1) ||
+                fee1 < 0 ||
+                fee1 > 1_000_000 ||
+                !Number.isFinite(fee2) ||
+                fee2 < 0 ||
+                fee2 > 1_000_000
+              ) {
+                setSettingsError('يرجى إدخال أجور توصيل صالحة بالدينار العراقي.');
+                setSettingsSavedNotice(null);
+                return;
+              }
+              setSettingsError(null);
+              onUpdateSettings({
+                ...storeSettings,
+                baghdadBasraFee: Math.round(fee1),
+                otherGovernoratesFee: Math.round(fee2),
+              });
+              setSettingsSavedNotice('تم حفظ أجور التوصيل في العراق بنجاح.');
+            }}
+            aria-label="إعدادات التوصيل والدفع الإلكتروني"
+            className="p-4 rounded-2xl bg-[#F8FAFC] dark:bg-slate-800/80 border border-[#E0E3E6] dark:border-slate-700 flex flex-col gap-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#DBE1FF] dark:bg-blue-950 text-[#2563EB] flex items-center justify-center shrink-0">
+                <Truck className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#191C1E] dark:text-white">
+                  إعدادات التوصيل والدفع في العراق
+                </h3>
+                <p className="text-xs text-[#5B5F61] dark:text-slate-400">
+                  تحكم بأجور التوصيل للمحافظات العراقية وتفعيل أو إيقاف الدفع الإلكتروني
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
+                  توصيل بغداد والبصرة (د.ع)
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1000000"
+                  step="500"
+                  required
+                  value={baghdadBasraDraft}
+                  onChange={(e) => {
+                    setBaghdadBasraDraft(e.target.value);
+                    if (settingsSavedNotice) setSettingsSavedNotice(null);
+                    if (settingsError) setSettingsError(null);
+                  }}
+                  aria-label="أجرة التوصيل لبغداد والبصرة بالدينار العراقي"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-sm font-semibold text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-[#191C1E] dark:text-slate-200">
+                  توصيل باقي المحافظات (د.ع)
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1000000"
+                  step="500"
+                  required
+                  value={otherGovDraft}
+                  onChange={(e) => {
+                    setOtherGovDraft(e.target.value);
+                    if (settingsSavedNotice) setSettingsSavedNotice(null);
+                    if (settingsError) setSettingsError(null);
+                  }}
+                  aria-label="أجرة التوصيل لباقي المحافظات بالدينار العراقي"
+                  className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 text-base sm:text-sm font-semibold text-[#191C1E] dark:text-white tabular-nums focus:outline-none focus:border-[#2563EB]"
+                />
+              </label>
+            </div>
+
+            {/* Electronic Payment Switch */}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-[#E0E3E6] dark:border-slate-700 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CreditCard className="w-4 h-4 text-[#2563EB] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-[#191C1E] dark:text-white">
+                    تفعيل الدفع الإلكتروني (Qi Card / Mastercard / Visa)
+                  </span>
+                  <span className="block text-[11px] text-[#5B5F61] dark:text-slate-400">
+                    {storeSettings.electronicPaymentEnabled
+                      ? 'متاح للعملاء عند إتمام الطلب بجانب الدفع عند الاستلام'
+                      : 'متوقف حالياً — يظهر الدفع عند الاستلام فقط'}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={storeSettings.electronicPaymentEnabled}
+                aria-label="تفعيل الدفع الإلكتروني"
+                onClick={() =>
+                  onUpdateSettings({
+                    ...storeSettings,
+                    electronicPaymentEnabled: !storeSettings.electronicPaymentEnabled,
+                  })
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-150 ${
+                  storeSettings.electronicPaymentEnabled
+                    ? 'bg-[#2563EB]'
+                    : 'bg-[#C4C7CA] dark:bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition duration-150 ${
+                    storeSettings.electronicPaymentEnabled
+                      ? 'translate-x-5 rtl:-translate-x-5'
+                      : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {settingsError && (
+              <p role="alert" className="text-xs font-medium text-[#DE3730] dark:text-red-400">
+                {settingsError}
+              </p>
+            )}
+
+            {settingsSavedNotice && (
+              <p
+                role="status"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {settingsSavedNotice}
+              </p>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs sm:text-sm font-bold shadow-sm hover:bg-[#1D4ED8] transition-colors cursor-pointer"
+              >
+                حفظ إعدادات التوصيل والدفع
+              </button>
+            </div>
+          </form>
+
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[#191C1E] dark:text-white">

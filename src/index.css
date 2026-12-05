@@ -22,10 +22,10 @@
   --color-outline: #C4C7CA;
   --color-outline-variant: #E0E3E6;
 
-  --font-display: "Cairo", "Tajawal", sans-serif;
-  --font-headline: "Cairo", "Tajawal", sans-serif;
-  --font-body: "Cairo", "Tajawal", sans-serif;
-  --font-mono: "Red Hat Mono", monospace;
+  --font-display: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-headline: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-body: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {

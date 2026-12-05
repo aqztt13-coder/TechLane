@@ -1,28 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { PRODUCTS } from '../data/catalog';
+import {
+  getPaymentGatewayConfig,
+  processElectronicPayment,
+} from '../services/paymentService';
 import {
   createMemoryStorage,
   createStoreService,
   STORAGE_KEYS,
 } from '../services/storeService';
+import { IRAQI_GOVERNORATES } from '../types/store';
 import { isKeyboardInputElement, isViewportKeyboardOpen } from './keyboard';
 import {
+  normalizeIraqiPhone,
   sanitizeImageUrl,
   sanitizePromoCodeInput,
   sanitizeSearchQuery,
   sanitizeText,
   validateAdminImageUrl,
+  validateIraqiPhone,
 } from './security';
 import {
   DEFAULT_FILTERS,
+  DEFAULT_STORE_SETTINGS,
   addOrIncrementCartItem,
   calculateCartTotals,
   countActiveFilters,
   filterAndSortProducts,
   formatIQD,
+  getDeliveryFeeForGovernorate,
   reconcileCartWithCatalog,
   updateCartItemQuantity,
+  validateCheckoutDetails,
   validatePromoCode,
 } from './storeLogic';
 
@@ -351,3 +363,191 @@ test('cart integrity protection overrides tampered localStorage prices, clamps s
   // Corrupted orders JSON recovered gracefully to seed orders
   assert.ok(service.getOrders().length >= 1);
 });
+
+test('Iraq governorates, delivery fee tiers, and cart total calculation with delivery', () => {
+  assert.equal(IRAQI_GOVERNORATES.length, 18);
+  assert.equal(new Set(IRAQI_GOVERNORATES).size, 18);
+
+  assert.equal(getDeliveryFeeForGovernorate('بغداد', DEFAULT_STORE_SETTINGS), 5000);
+  assert.equal(getDeliveryFeeForGovernorate('البصرة', DEFAULT_STORE_SETTINGS), 5000);
+  assert.equal(getDeliveryFeeForGovernorate('أربيل', DEFAULT_STORE_SETTINGS), 8000);
+  assert.equal(getDeliveryFeeForGovernorate('نينوى', DEFAULT_STORE_SETTINGS), 8000);
+
+  const customSettings = {
+    baghdadBasraFee: 6000,
+    otherGovernoratesFee: 10000,
+    electronicPaymentEnabled: false,
+  };
+  assert.equal(getDeliveryFeeForGovernorate('بغداد', customSettings), 6000);
+  assert.equal(getDeliveryFeeForGovernorate('كربلاء', customSettings), 10000);
+
+  const sony = PRODUCTS[0]; // 480,000 IQD
+  const cart = addOrIncrementCartItem([], sony, 'أسود ليلي', 'قياسي', 1);
+  const baghdadTotals = calculateCartTotals(
+    cart,
+    null,
+    undefined,
+    PRODUCTS,
+    'بغداد',
+    DEFAULT_STORE_SETTINGS
+  );
+  assert.equal(baghdadTotals.deliveryFee, 5000);
+  assert.equal(baghdadTotals.total, 485_000);
+
+  const erbilTotals = calculateCartTotals(
+    cart,
+    'TECH30',
+    undefined,
+    PRODUCTS,
+    'أربيل',
+    DEFAULT_STORE_SETTINGS
+  );
+  // 480,000 * 0.70 = 336,000 + 8,000 delivery = 344,000 IQD
+  assert.equal(erbilTotals.discount, 144_000);
+  assert.equal(erbilTotals.deliveryFee, 8000);
+  assert.equal(erbilTotals.total, 344_000);
+});
+
+test('Iraqi mobile phone validation normalizes Arabic numerals and enforces 077/078/075/079 11-digit rules', () => {
+  assert.equal(validateIraqiPhone('07701234567').valid, true);
+  assert.equal(validateIraqiPhone('07812345678').valid, true);
+  assert.equal(validateIraqiPhone('07501234567').valid, true);
+  assert.equal(validateIraqiPhone('07901234567').valid, true);
+
+  // Eastern Arabic digits normalized cleanly
+  const arabicDigits = validateIraqiPhone('٠٧٧٠١٢٣٤٥٦٧');
+  assert.equal(arabicDigits.valid, true);
+  assert.equal(arabicDigits.normalized, '07701234567');
+
+  assert.equal(normalizeIraqiPhone('0770-123-4567'), '07701234567');
+  assert.equal(validateIraqiPhone('0770123456').valid, false); // 10 digits
+  assert.equal(validateIraqiPhone('07601234567').valid, false); // invalid prefix
+  assert.equal(validateIraqiPhone('07101234567').valid, false); // invalid prefix
+  assert.equal(validateIraqiPhone('09647701234').valid, false); // not starting with 07
+
+  const badCheckout = validateCheckoutDetails({
+    fullName: '<b>علي</b>',
+    governorate: 'بغداد',
+    address: 'المنصور',
+    phone: '07112345678',
+  });
+  assert.equal(badCheckout.valid, false);
+  assert.ok(badCheckout.errors.phone);
+
+  const validCheckout = validateCheckoutDetails({
+    fullName: '<script>x</script>زهراء كاظم',
+    governorate: 'البصرة',
+    address: 'العشار - قرب سوق البصرة',
+    phone: '07801234567',
+  });
+  assert.equal(validCheckout.valid, true);
+  assert.equal(validCheckout.sanitized?.fullName, 'زهراء كاظم');
+  assert.equal(validCheckout.sanitized?.governorate, 'البصرة');
+});
+
+test('paymentService sandbox handles approved/declined Qi Card flows and storeService validates Iraq settings', async () => {
+  const config = getPaymentGatewayConfig();
+  assert.equal(config.mode, 'sandbox');
+
+  const approved = await processElectronicPayment({
+    orderReference: 'TL-9999',
+    amountIqd: 485_000,
+    cardNetwork: 'QiCard',
+    customer: {
+      fullName: 'مصطفى كريم',
+      governorate: 'بغداد',
+      address: 'زيونة - شارع الربيعي',
+      phone: '07712345678',
+    },
+    simulateOutcome: 'approved',
+  });
+  assert.equal(approved.success, true);
+  assert.ok(approved.transactionId?.startsWith('QI-'));
+
+  const declined = await processElectronicPayment({
+    orderReference: 'TL-9998',
+    amountIqd: 485_000,
+    cardNetwork: 'Visa',
+    customer: {
+      fullName: 'مصطفى كريم',
+      governorate: 'أربيل',
+      address: 'عنكاوا',
+      phone: '07501234567',
+    },
+    simulateOutcome: 'declined',
+  });
+  assert.equal(declined.success, false);
+
+  const storage = createMemoryStorage();
+  // Tamper settings with negative fee -> should gracefully fall back to DEFAULT_STORE_SETTINGS
+  storage.setItem(
+    STORAGE_KEYS.SETTINGS,
+    JSON.stringify({
+      baghdadBasraFee: -500,
+      otherGovernoratesFee: 8000,
+      electronicPaymentEnabled: false,
+    })
+  );
+  const service = createStoreService(storage);
+  assert.deepEqual(service.getSettings(), DEFAULT_STORE_SETTINGS);
+
+  const saved = service.saveSettings({
+    baghdadBasraFee: 6000,
+    otherGovernoratesFee: 10000,
+    electronicPaymentEnabled: false,
+  });
+  assert.equal(saved.baghdadBasraFee, 6000);
+  assert.equal(saved.otherGovernoratesFee, 10000);
+  assert.equal(saved.electronicPaymentEnabled, false);
+  assert.equal(service.getSettings().electronicPaymentEnabled, false);
+});
+
+test('HTTP security headers, CSP, self-hosted Cairo font, and service worker disallow external CDNs and wildcard CORS', () => {
+  const rootDir = process.cwd();
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const mainTsx = fs.readFileSync(path.join(rootDir, 'src/main.tsx'), 'utf8');
+  const vercelJsonRaw = fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8');
+  const headersFile = fs.readFileSync(path.join(rootDir, 'public/_headers'), 'utf8');
+  const swFile = fs.readFileSync(path.join(rootDir, 'public/sw.js'), 'utf8');
+
+  // 1. No external Google Fonts links in index.html; Cairo bundled via @fontsource/cairo
+  assert.equal(/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(indexHtml), false);
+  assert.equal(/<script[^>]+src=["']https?:\/\//i.test(indexHtml), false);
+  assert.ok(mainTsx.includes("@fontsource/cairo/400.css"));
+  assert.ok(mainTsx.includes("@fontsource/cairo/600.css"));
+  assert.ok(mainTsx.includes("@fontsource/cairo/700.css"));
+
+  // 2. Exact tightened CSP without wildcards in both vercel.json and public/_headers
+  const expectedCsp =
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://images.unsplash.com; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
+
+  const vercelConfig = JSON.parse(vercelJsonRaw) as {
+    headers: Array<{
+      source: string;
+      headers: Array<{ key: string; value: string }>;
+    }>;
+  };
+  const globalVercelHeaders = vercelConfig.headers.find((h) => h.source === '/(.*)')?.headers ?? [];
+  const headerMap = new Map(globalVercelHeaders.map((h) => [h.key, h.value]));
+
+  assert.equal(headerMap.get('Content-Security-Policy'), expectedCsp);
+  assert.equal(
+    headerMap.get('Strict-Transport-Security'),
+    'max-age=63072000; includeSubDomains; preload'
+  );
+  assert.equal(headerMap.get('Cross-Origin-Resource-Policy'), 'same-origin');
+  assert.equal(headerMap.get('Cross-Origin-Opener-Policy'), 'same-origin');
+  assert.equal(/Access-Control-Allow-Origin["']?\s*:\s*["']?\*/i.test(vercelJsonRaw), false);
+
+  assert.ok(headersFile.includes(`Content-Security-Policy: ${expectedCsp}`));
+  assert.ok(
+    headersFile.includes('Strict-Transport-Security: max-age=63072000; includeSubDomains; preload')
+  );
+  assert.ok(headersFile.includes('Cache-Control: no-store, max-age=0'));
+  assert.ok(headersFile.includes('Cache-Control: public, max-age=31536000, immutable'));
+  assert.equal(/Access-Control-Allow-Origin:\s*\*/i.test(headersFile), false);
+
+  // 3. Service worker restricts origins to self.location.origin
+  assert.equal(/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(swFile), false);
+});
+
