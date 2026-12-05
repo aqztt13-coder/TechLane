@@ -27,6 +27,25 @@ export default defineConfig(() => {
           }
         },
       },
+      // Skip client HMR WebSocket connection when DISABLE_HMR=true so proxied previews do not emit console WebSocket errors.
+      {
+        name: 'disable-hmr-client-ws',
+        apply: 'serve',
+        transform(code: string, id: string) {
+          if (
+            process.env.DISABLE_HMR === 'true' &&
+            id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')
+          ) {
+            return {
+              code: code.replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* HMR WebSocket disabled when DISABLE_HMR=true */'
+              ),
+              map: null,
+            };
+          }
+        },
+      },
     ],
     resolve: {
       alias: {
@@ -37,6 +56,7 @@ export default defineConfig(() => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
+      ws: process.env.DISABLE_HMR === 'true' ? (false as const) : undefined,
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
